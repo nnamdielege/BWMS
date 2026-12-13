@@ -48,4 +48,22 @@ Nothing has been ordered: drafts are made from the suggestions screen.
 Open expiring soon
 </x-mail::button>
 @endif
+
+@if ($ordermentum !== null)
+## Ordermentum orders waiting
+
+{{ $ordermentum['counts']['needs_mapping'] }} need a product mapped, {{ $ordermentum['counts']['needs_attention'] }} need attention, {{ $ordermentum['counts']['failed'] }} failed. None of them is in BWMS yet or changed as Ordermentum sent it.
+
+<x-mail::table>
+| Order | Status | Since | Why |
+|:--|:--|:--|:--|
+@foreach ($ordermentum['rows'] as $r)
+| {{ $r['order'] }} | {{ $r['status'] }} | {{ $r['since'] }} | {{ str_replace('|', '/', $r['error']) }} |
+@endforeach
+</x-mail::table>
+
+<x-mail::button :url="$syncUrl">
+Open the Sync screen
+</x-mail::button>
+@endif
 </x-mail::message>

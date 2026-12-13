@@ -215,11 +215,14 @@ class StockPushService
         $listing->clearPushRequest($attributes);
     }
 
-    /** @return array<string, string> variant id => order ref, for orders held in the mapping queue */
+    /**
+     * @return array<string, string> variant id => order ref, for orders parked before reaching BWMS
+     *                               (unmapped variant, or a pack that isn't sellable: only those record meta.variants)
+     */
     public function heldVariants(): array
     {
         $out = [];
-        IntegrationInbox::where('channel', self::CHANNEL)->where('status', IntegrationInbox::STATUS_NEEDS_MAPPING)
+        IntegrationInbox::where('channel', self::CHANNEL)->whereIn('status', [IntegrationInbox::STATUS_NEEDS_MAPPING, IntegrationInbox::STATUS_NEEDS_ATTENTION])
             ->get(['external_id', 'meta'])->each(function (IntegrationInbox $i) use (&$out) {
                 foreach ((array) ($i->meta['variants'] ?? []) as $v) {
                     $out[$v] = $i->external_id;

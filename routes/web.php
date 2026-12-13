@@ -296,6 +296,7 @@ Route::middleware(['auth', 'active', '2fa.admin'])->group(function () {
     Route::post('sync/listings-enable-all', [SyncController::class, 'enableAll'])->middleware('can:sync.manage')->name('sync.listings.enable-all');
     Route::post('sync/retry-failed', [SyncController::class, 'retryFailed'])->middleware('can:sync.manage')->name('sync.retry-failed');
     Route::post('sync/inbox/{inbox}/replay', [SyncController::class, 'replay'])->middleware('can:sync.manage')->name('sync.inbox.replay');
+    Route::post('sync/inbox/{inbox}/dismiss', [SyncController::class, 'dismiss'])->middleware('can:sync.manage')->name('sync.inbox.dismiss');
     Route::post('sync/unmapped/{variant}/map', [SyncController::class, 'map'])->middleware('can:sync.manage')->name('sync.unmapped.map');
     Route::put('sync/substitutions/{substitution}', [SubstitutionController::class, 'channelDone'])->middleware('can:sync.manage')->name('sync.substitutions.update');
 
