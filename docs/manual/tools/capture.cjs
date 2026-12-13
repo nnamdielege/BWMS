@@ -229,6 +229,62 @@ async function login(page, email, { secret, shootChallenge } = {}) {
     await shot(page, '97-company-settings', { fullPage: true });
     await page.goto(`${BASE}/admin/audit-log`);
     await shot(page, '98-audit-log');
+
+    // --- Added since the November manual: barcodes, batch tracking, spoilage, insight reports, finance ---
+    console.log('Desktop (admin): newer screens');
+    await page.goto(`${BASE}/barcode-lookup?code=9300000000019`);
+    await shot(page, '25-barcode-lookup');
+    const addRange = async (name) => {
+        await page.locator('label:has-text("Add a range") select').selectOption(name);
+        await page.getByRole('button', { name: 'Apply to whole range' }).click();
+        await page.waitForLoadState('networkidle');
+    };
+    await page.goto(`${BASE}/batch-tracking`);
+    await addRange('Fresh produce');
+    await shot(page, '26-batch-tracking-on', { fullPage: true });
+    await page.goto(`${BASE}/batch-tracking?mode=off`);
+    await addRange('Juices');
+    await shot(page, '27-batch-tracking-off', { fullPage: true });
+    await page.goto(`${BASE}/purchasing/supplier-credits`);
+    await shot(page, '49d-supplier-credits');
+    await page.goto(`${BASE}/stock/expiring`);
+    await shot(page, '53-expiring', { fullPage: true });
+    await page.goto(`${BASE}/stock/quarantine`);
+    await shot(page, '54-quarantine');
+    await page.goto(`${BASE}/stock/give-away`);
+    await shot(page, '55-give-away', { fullPage: true });
+    await page.goto(`${BASE}/orders/${orderId('SO-2026-00008')}`);
+    await page.getByRole('button', { name: 'Substitute…' }).first().click();
+    await page.fill('input[placeholder="Substitute: SKU, name or scan"]', 'NOM-OAT');
+    await page.locator('li button:has-text("NOM-OAT-1L")').first().click();
+    await page.fill('input[placeholder^="Accepted by"]', 'Accepted by phone (demo)');
+    await shot(page, '76-substitute');
+    await page.keyboard.press('Escape');
+
+    for (const [slug, name] of [['margin', '101-margin'], ['spoilage', '102-spoilage'], ['received', '103-received'], ['sold', '104-sold'],
+        ['reconciliation', '105-reconciliation'], ['exceptions', '106-exceptions'], ['giveaways', '107-giveaways']]) {
+        await page.goto(`${BASE}/reports/${slug}`);
+        await shot(page, name);
+    }
+
+    // Income allocation, with balances entered so the advice has something to say.
+    await page.goto(`${BASE}/finance/allocation?opening[stock]=-850&opening[vault]=21000&opening[profit]=300`);
+    await shot(page, '110-allocation');
+    const section = (heading) => page.locator(`section:has(> h2:has-text("${heading}")), section:has(> div > h2:has-text("${heading}"))`).first();
+    const shotEl = async (locator, name) => {
+        await locator.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(200);
+        await locator.screenshot({ path: path.join(OUT, `${name}.png`) });
+        console.log('  ', name);
+    };
+    await shotEl(section('Tax ·'), '111-allocation-tax');
+    await shotEl(section('Payroll ·'), '112-allocation-payroll');
+    await shotEl(section('Transfers for'), '113-allocation-transfers');
+    await shotEl(section('Advice'), '114-allocation-advice');
+    await shotEl(section('History'), '115-allocation-history');
+    await page.goto(`${BASE}/finance/allocation/settings`);
+    await shot(page, '116-allocation-settings', { fullPage: true });
+    await shotEl(section('Staff'), '117-allocation-staff');
     await page.context().close();
 
     // Warehouse staff: desktop dashboard (what they see)
@@ -272,6 +328,24 @@ async function login(page, email, { secret, shootChallenge } = {}) {
     const run2 = lookup('value', 'pick_lists', 'number', 'PK-2026-00002', 'delivery_run_id');
     await page.goto(`${BASE}/pick/runs/${run2}`);
     await shot(page, '87-run-manifest', { fullPage: true });
+    await page.click('button[aria-label="Menu"]');
+    await page.getByText('Log out').waitFor();
+    await shot(page, '88-handheld-menu');
+    await page.context().close();
+
+    // Capture barcodes on a phone, as a manager: a barcode already on another pack, with Move it here.
+    page = await newPage(browser, true);
+    await login(page, 'morgan.manager@example.com');
+    await page.goto(`${BASE}/capture-barcodes`);
+    const capture = page.locator('input[placeholder="Scan or search a product"]');
+    await capture.fill('SYR-VAN-750');
+    await capture.press('Enter');
+    const packScan = page.locator('input[placeholder^="Scan barcode for"]');
+    await packScan.waitFor();
+    await packScan.fill('9300000000088');
+    await packScan.press('Enter');
+    await page.getByText('Move it here').waitFor();
+    await shot(page, '24-capture-barcodes', { fullPage: true });
     await page.context().close();
 
     await browser.close();
