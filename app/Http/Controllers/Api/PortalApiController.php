@@ -20,6 +20,7 @@ use App\Services\Stock\Exceptions\InvalidMovement;
 use App\Support\BusinessDate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -84,6 +85,26 @@ class PortalApiController extends Controller
     }
 
     /** @return array<string, mixed>|JsonResponse */
+    private const DELIVERY_TYPES = ['standard', 'next_day', 'next_day_cbd', 'next_day_north'];
+
+    /**
+     * delivery_type and delivery_cutoff_at as ChannelOrderData arguments. An
+     * unknown type or an unreadable time is dropped, never refused.
+     *
+     * @return array{deliveryType: ?string, deliveryCutoffAt: ?string}
+     */
+    private function deliveryMeta(array $data): array
+    {
+        $type = strtolower(trim((string) ($data['delivery_type'] ?? '')));
+        try {
+            $cutoff = filled($data['delivery_cutoff_at'] ?? null) ? Carbon::parse($data['delivery_cutoff_at'])->toIso8601String() : null;
+        } catch (\Throwable) {
+            $cutoff = null;
+        }
+
+        return ['deliveryType' => in_array($type, self::DELIVERY_TYPES, true) ? $type : null, 'deliveryCutoffAt' => $cutoff];
+    }
+
     private function validateOrder(Request $request, bool $withVersion): array|JsonResponse
     {
         $validator = Validator::make($request->all(), [
@@ -93,6 +114,11 @@ class PortalApiController extends Controller
             'customer.portal_user_id' => ['nullable', 'integer', 'min:1'],
             'customer.business_name' => ['nullable', 'string', 'max:255'],
             'requested_delivery_date' => ['nullable', 'string', 'max:40'],
+            // Optional: what the portal decided about the delivery. Stored and shown, never used to
+            // move a date, and like requested_delivery_date never a reason to refuse an order:
+            // a value BWMS doesn't know is dropped (deliveryMeta()).
+            'delivery_type' => ['nullable', 'string', 'max:40'],
+            'delivery_cutoff_at' => ['nullable', 'string', 'max:40'],
             'payment_status' => ['nullable', 'in:awaiting_payment,paid'],
             'pay_by' => ['nullable', 'date'],
             'delivery.street' => ['nullable', 'string', 'max:255'],
@@ -136,6 +162,7 @@ class PortalApiController extends Controller
             ])
             : null;
 
+        $meta = $this->deliveryMeta($data);
         try {
             $order = $this->orders->upsertFromChannel(new ChannelOrderData(
                 channel: OrderChannel::Portal,
@@ -154,6 +181,8 @@ class PortalApiController extends Controller
                 delivery: array_filter((array) ($data['delivery'] ?? []), fn ($v) => $v !== null && $v !== ''),
                 paymentStatus: $data['payment_status'] ?? null,
                 payBy: $data['pay_by'] ?? null,
+                deliveryType: $meta['deliveryType'],
+                deliveryCutoffAt: $meta['deliveryCutoffAt'],
             ));
         } catch (InsufficientAvailability $e) {
             $byRef = $lines->keyBy('line_ref');

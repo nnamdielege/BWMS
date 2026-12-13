@@ -480,10 +480,10 @@ class PickPackTest extends TestCase
 
         $this->actingAs($admin)->get(route('admin.delivery-areas.index'))->assertInertia(fn (AssertableInertia $p) => $p->component('admin/DeliveryAreas')->has('areas', 8));
         $this->actingAs($admin)->put(route('admin.delivery-areas.update', $gold), [
-            'code' => 'GOLDCOAST', 'name' => 'Gold Coast', 'weekdays' => [2], 'next_day_eligible' => false, 'is_active' => true, 'places' => "4217\n4019",
+            'code' => 'GOLDCOAST', 'name' => 'Gold Coast', 'weekdays' => [2], 'next_day_weekdays' => [], 'is_active' => true, 'places' => "4217\n4019",
         ])->assertSessionHasErrors(['places' => '4019 is already in Zone 1 · Peninsula.']);
         $this->actingAs($admin)->put(route('admin.delivery-areas.update', $gold), [
-            'code' => 'GOLDCOAST', 'name' => 'Gold Coast', 'weekdays' => [2, 4], 'next_day_eligible' => false, 'is_active' => true, 'places' => "4217\n4218 Broadbeach",
+            'code' => 'GOLDCOAST', 'name' => 'Gold Coast', 'weekdays' => [2, 4], 'next_day_weekdays' => [], 'is_active' => true, 'places' => "4217\n4218 Broadbeach",
         ])->assertSessionHasNoErrors();
         $this->assertSame(['4217', '4218'], $gold->places()->pluck('postcode')->all());
         $this->assertSame([2, 4], $gold->fresh()->weekdays);

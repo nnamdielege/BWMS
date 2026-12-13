@@ -2,6 +2,7 @@
 import HeldBadge, { type Hold } from '@/components/HeldBadge.vue';
 import InputError from '@/components/InputError.vue';
 import MovedBadge from '@/components/MovedBadge.vue';
+import NextDayBadge from '@/components/NextDayBadge.vue';
 import Pagination from '@/components/Pagination.vue';
 import SourceBadge from '@/components/SourceBadge.vue';
 import WaitingForStock, { type StockWait } from '@/components/WaitingForStock.vue';
@@ -28,6 +29,7 @@ interface Row {
     needs_review: boolean;
     delivery_date: string | null;
     moved_from: string | null;
+    delivery: { next_day: boolean; type: string | null; cutoff_at: string | null } | null;
     hold: Hold | null;
     run: string | null;
     review_notes: string[];
@@ -114,6 +116,7 @@ const groups = computed(() => dayGroups(props.orders.data, (o) => o.delivery_dat
                             <Link :href="route('orders.show', o.id)" class="font-mono underline">{{ o.number }}</Link>
                             <div v-if="o.external_ref" class="text-xs text-muted-foreground">{{ o.external_ref }}</div>
                             <MovedBadge :from="o.moved_from" />
+                            <NextDayBadge :delivery="o.delivery" />
                             <HeldBadge :hold="o.hold" />
                         </td>
                         <td><SourceBadge :channel="o.channel" /></td>

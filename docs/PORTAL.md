@@ -41,6 +41,8 @@ Every mutating call is also stored in `integration_inbox` (channel `portal`).
 
 **`requested_delivery_date`** (optional, `YYYY-MM-DD`, or a timestamp, which takes its Brisbane date) on `POST /reservations` and `PUT /orders/{ref}` sets the order's delivery date. Without one, or with one BWMS can't read, the order takes the next run after the cutoff and is flagged "No delivery date from Portal". It's never refused for this. The portal's checkout already stores this date (for example `2026-09-07`), but the portal doesn't call BWMS yet: see `docs/portal-bwms-integration.md`.
 
+**`delivery_type`** and **`delivery_cutoff_at`** (both optional, same two calls) say what the portal decided: `standard` / `next_day` / `next_day_cbd` / `next_day_north`, and when orders for that delivery closed. BWMS stores them, shows a **Next-day** badge, and never moves a date because of them. Whether a date is valid for the area is `DeliveryArea::acceptsDeliveryOn()`: its run day, or one of its next-day weekdays (CBD Mon/Tue/Thu/Fri, north Mon–Fri).
+
 **Quantities on the wire are portal packs.** A portal product maps to one BWMS product and pack (`channel_listings`, channel `portal`), and BWMS converts to and from base units.
 - The pack is chosen at mapping time. `unit_quantity` × `unit` only describes the portal's sell unit, and the same unit can be written "1 × carton" or "12 × bottle".
 - **The check only runs when the portal sends `unit`:**

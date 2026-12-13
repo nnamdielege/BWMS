@@ -1397,7 +1397,7 @@ A run is a **delivery date** plus a **delivery area**.
 - Orders must be in by **1:00 pm on the business day before** delivery.
 - Business days are Monday to Friday.
 - Public holidays aren't taken into account yet.
-- Areas marked **next-day** also deliver on any weekday.
+- Some areas also take **next-day** deliveries on set weekdays: the Brisbane CBD on Monday, Tuesday, Thursday and Friday (never Wednesday), and the north to Caboolture on any weekday. These orders show a **Next-day** badge in the order list and pick queue. A date that is neither the run day nor a next-day weekday is flagged "Not a delivery day".
 
 **Change the run of one order** (managers and admins): on the order page, next to **Run**, click **Change**, choose the area and date, and click **Save**. A run set by hand stays put.
 
@@ -1412,7 +1412,7 @@ For admins: **Admin → Delivery areas**.
 1. Click **Edit** on an area, or **Add area**.
 2. Enter the **Code** and **Name**.
 3. Tap the delivery weekdays.
-4. Tick **Next-day delivery on any weekday** if it applies.
+4. Under **Next-day deliveries on**, tap the weekdays the area takes next-day orders (leave them all off for no next-day).
 5. List the places, one per line:
    - `4019` for the whole postcode, or
    - `4019 Clontarf` for one suburb, when a postcode is split between areas.
