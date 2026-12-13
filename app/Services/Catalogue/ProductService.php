@@ -3,6 +3,7 @@
 namespace App\Services\Catalogue;
 
 use App\Models\Barcode;
+use App\Models\ChannelListing;
 use App\Models\Product;
 use App\Models\ProductUnit;
 use Illuminate\Database\QueryException;
@@ -55,6 +56,7 @@ class ProductService
             }
 
             $this->deleteRemovedUnits($product, $keptIds);
+            $this->assertListedPacksSellable($product);
 
             return $product->load('units.barcodes');
         });
@@ -111,9 +113,37 @@ class ProductService
     }
 
     /** @param  list<int>  $keptIds */
+    /**
+     * A pack a channel sells (an Ordermentum or portal listing points at it) must stay sellable:
+     * otherwise every order for it fails to save and is lost (seen 2026-11/12). Move the listing
+     * to another pack first.
+     */
+    private function assertListedPacksSellable(Product $product): void
+    {
+        $listed = ChannelListing::where('product_id', $product->id)
+            ->whereHas('unit', fn ($q) => $q->where('sellable', false))->with('unit:id,name')->get();
+        if ($listed->isNotEmpty()) {
+            throw ValidationException::withMessages(['units' => $listed->groupBy('product_unit_id')->map(fn ($l) => sprintf(
+                'Pack "%s" is sold on %s, so it must stay sellable. Point the listing at another pack first.',
+                $l->first()->unit->name, $l->map(fn (ChannelListing $x) => self::channelName($x->channel))->unique()->implode(' and '),
+            ))->implode(' ')]);
+        }
+    }
+
+    private static function channelName(string $channel): string
+    {
+        return $channel === 'ordermentum' ? 'Ordermentum' : ucfirst($channel);
+    }
+
     private function deleteRemovedUnits(Product $product, array $keptIds): void
     {
         foreach ($product->units()->whereNotIn('id', $keptIds)->get() as $unit) {
+            $channels = ChannelListing::where('product_unit_id', $unit->id)->pluck('channel')->unique();
+            if ($channels->isNotEmpty()) {
+                throw ValidationException::withMessages([
+                    'units' => "Pack size \"{$unit->name}\" is sold on ".$channels->map(fn ($c) => self::channelName($c))->implode(' and ').' and cannot be removed. Point the listing at another pack first.',
+                ]);
+            }
             try {
                 $unit->barcodes()->delete();
                 $unit->delete();

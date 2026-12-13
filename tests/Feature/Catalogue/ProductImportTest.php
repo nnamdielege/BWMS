@@ -281,6 +281,23 @@ class ProductImportTest extends TestCase
         $this->assertSame([1, 12, 24], $p->units()->pluck('base_qty')->all(), 'Case ×24 keeps its size: pack sizes are immutable');
     }
 
+    public function test_a_listing_is_never_moved_onto_a_pack_that_isnt_sellable()
+    {
+        $p = $this->packedProduct(case: 24);
+        $p->units()->create(['name' => 'Tray', 'base_qty' => 12, 'purchasable' => true, 'sellable' => false]);
+        $listing = $this->listing($p, 'ordermentum', 'v-1', 24);
+        $this->fakeOrdermentum([$this->variant('v-1', 'SODA-12', 'Soda 330ml x 12')]);
+
+        $row = $this->upload($this->csv([['sku' => 'SODA-12', 'name' => 'Soda 330ml x 12', 'pack_name' => 'Tray', 'pack_size' => '12', 'ordermentum_variant_id' => 'v-1']]))['rows'][0];
+        $this->actingAs($this->manager)->put(route('product-import.revise'), ['token' => session('product_import_token'), 'edits' => [$row['key'] => ['overwrite' => true]]])->assertSessionHasNoErrors();
+
+        $revised = $this->previewFor()['rows'][0];
+        $this->assertSame('conflict', $revised['group']);
+        $this->assertStringContainsString("(Tray) isn't a sellable pack, so the Ordermentum listing can't be moved to it", $revised['reason']);
+        $this->applyPreview([$row['key'] => ['overwrite' => true]]);
+        $this->assertSame(24, $listing->fresh()->unit->base_qty);
+    }
+
     public function test_a_pack_name_already_used_at_another_size_is_a_conflict_until_renamed()
     {
         $p = $this->packedProduct(case: 24);
