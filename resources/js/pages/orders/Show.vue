@@ -2,6 +2,7 @@
 import HeldBadge, { type Hold } from '@/components/HeldBadge.vue';
 import InputError from '@/components/InputError.vue';
 import MovedBadge from '@/components/MovedBadge.vue';
+import NextDayBadge from '@/components/NextDayBadge.vue';
 import PackQtyInput from '@/components/PackQtyInput.vue';
 import SourceBadge from '@/components/SourceBadge.vue';
 import SubstituteDialog, { type SubstituteTarget } from '@/components/SubstituteDialog.vue';
@@ -66,6 +67,7 @@ const props = defineProps<{
         delivery_date: string | null;
         delivery_date_origin: string | null;
         moved_from: string | null;
+        delivery: { next_day: boolean; type: string | null; cutoff_at: string | null } | null;
         hold: Hold | null;
         on_pick_list: boolean;
         review_notes: string[];
@@ -173,6 +175,8 @@ const money = (v: string | null) => (v === null ? '—' : `${Number(v) < 0 ? '�
                     <div class="text-muted-foreground">Delivery date</div>
                     {{ order.delivery_date ?? '—' }}
                     <span v-if="order.delivery_date_origin === 'manager'" class="text-xs text-muted-foreground">(set by a manager)</span>
+                    <NextDayBadge :delivery="order.delivery" />
+                    <div v-if="order.delivery?.cutoff_at" class="text-xs text-muted-foreground">Portal cut-off {{ order.delivery.cutoff_at }}</div>
                     <button v-if="can.manage" class="ml-2 text-xs underline" @click="editDate = !editDate">Change</button>
                     <div v-if="order.moved_from" class="mt-1">
                         <MovedBadge :from="order.moved_from" />

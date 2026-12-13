@@ -82,7 +82,7 @@ class PushOrdermentumStock extends Command
             $p['listing']->safety_buffer ?: '',
             $p['listing']->last_pushed_qty ?? '—',
             $p['listing']->last_pushed_at?->setTimezone(config('bwms.business_timezone'))->format('Y-m-d H:i') ?? '—',
-            $p['held'] ? "held: order {$p['held']} needs mapping" : $p['send'],
+            $p['held'] ? "held: order {$p['held']} is parked" : $p['send'],
         ])->all());
         $toSend = $plan->whereNull('held')->values();
         $this->line($toSend->count().' listing(s) to send'.($plan->count() > $toSend->count() ? ', '.($plan->count() - $toSend->count()).' held' : '').'.');

@@ -8,6 +8,7 @@ This manual describes the app as it is built today. The screenshots use made-up 
 
 - [Quick reference by role](#quick-reference-by-role)
 - [Weekly purchasing routine](#weekly-purchasing-routine)
+- [Weekly finance routine](#weekly-finance-routine)
 - [1. Getting started](#1-getting-started)
 - [2. Roles: who can do what](#2-roles-who-can-do-what)
 - [3. Dashboard](#3-dashboard)
@@ -37,6 +38,8 @@ This manual describes the app as it is built today. The screenshots use made-up 
 | Sellable | Stock in sellable bins, not in quarantine and not past its best-before. |
 | Budget week | Monday to Sunday, Brisbane time. Each week has its own purchasing budget. |
 | Ex GST / inc GST | Without GST / with GST added. Budgets are ex GST; Cash out shows both. |
+| Allocation day | The 10th and 25th of the month (a setting): the days receipts in the Income bank account are split across the other accounts ([13.6](#136-income-allocation)). |
+| Quarantine | Bins for stock that mustn't be sold: damaged, past its best-before, recalled or doubtful. |
 
 ---
 
@@ -51,6 +54,9 @@ This manual describes the app as it is built today. The screenshots use made-up 
 | Dispatch a run | **Manifest** → **Dispatch run** | [10.6](#106-dispatch-the-run) |
 | Receive a delivery against a PO | **Purchase orders** → PO → **Receive** | [6.4](#64-receive-a-delivery) |
 | Move stock between bins | **Stock on hand** → product → **Move between bins** | [7.4](#74-move-stock-between-bins) |
+| Give each pack its barcode | **Capture barcodes** (handheld menu or **Catalogue**) | [4.5a](#45a-capture-barcodes) |
+| Find which product a barcode is on | **Catalogue → Barcode lookup** | [4.5b](#45b-barcode-lookup) |
+| See what's about to pass its best-before | **Stock → Expiring soon** | [7.7](#77-expiring-soon) |
 
 You can also enter counts in a stocktake a manager has started ([8.2](#82-count)).
 
@@ -64,8 +70,12 @@ You can also enter counts in a stocktake a manager has started ([8.2](#82-count)
 | Adjust or write off stock | **Stock on hand** → product → **Adjust / write off** | [7.3](#73-adjust-or-write-off-stock) |
 | Write off, return or release what's in quarantine | **Stock → Quarantine** | [7.8](#78-quarantine) |
 | See what's about to pass its best-before | **Stock → Expiring soon** | [7.7](#77-expiring-soon) |
+| Record samples, gifts, favours, staff and internal use | **Stock → Give away** | [7.9](#79-give-away) |
 | Run a stocktake and post it | **Stocktakes** | [8](#8-stocktakes-and-count-tasks) |
 | Deal with oversold orders and orders without a run | **Orders** → order | [9](#9-orders) |
+| Change, remove or move a wrong barcode | Product → pack → **Change** / **Remove**, or **Barcode lookup** → **Move** | [4.3](#43-pack-sizes-and-barcodes), [4.5b](#45b-barcode-lookup) |
+| Turn batch tracking on or off for stock already on hand | **Catalogue → Batch tracking** | [4.8](#48-turn-on-batch-tracking-for-stock-on-hand), [4.9](#49-turn-off-batch-tracking) |
+| See what was written off, and spot shrinkage | **Reports → Spoilage**, **Stock reconciliation**, **Exceptions & audit** | [14.3](#143-spoilage), [14.7](#147-stock-reconciliation), [14.8](#148-exceptions--audit) |
 
 ### Purchasing
 
@@ -94,6 +104,8 @@ You can also enter counts in a stocktake a manager has started ([8.2](#82-count)
 | Check a purchase order | **Purchase orders** → PO | [6](#6-purchasing-and-receiving) |
 | See product costs | **Product costs** | [4.6](#46-costs) |
 | Check the sync status | **Sync** | [12](#12-sync-screen-ordermentum-and-portal) |
+| See what's about to pass its best-before | **Stock → Expiring soon** | [7.7](#77-expiring-soon) |
+| See credits owed for stock returned to suppliers | **Purchasing → Supplier credits** | [6.10](#610-supplier-credits) |
 
 ### Admin
 
@@ -104,8 +116,11 @@ You can also enter counts in a stocktake a manager has started ([8.2](#82-count)
 | Reset someone's two-factor | **Users** → **Reset 2FA** | [13.3](#133-reset-someones-two-factor) |
 | Edit company details and logo | **Company settings** | [13.4](#134-company-settings) |
 | Edit delivery areas | **Delivery areas** | [11.3](#113-edit-delivery-areas) |
+| Choose which write-off reasons count as spoilage | **Company settings → Spoilage loss reasons** | [13.4](#134-company-settings) |
+| Split receipts across the bank accounts on the 10th and 25th | **Finance → Income allocation** | [13.6](#136-income-allocation) |
+| The finance routine: allocation days, quarter ends | See the one-page guide | [Weekly finance routine](#weekly-finance-routine) |
 
-An admin can also do everything a warehouse manager can.
+An admin can also do everything a warehouse manager can. Only admins see **Finance**.
 
 ---
 
@@ -136,6 +151,38 @@ Need something before Monday? **Generate suggestions** on **Purchase orders** ru
 **Once a month**
 
 - Open **Purchasing → Slow movers** ([6.9](#69-slow-movers)). Decide what to do with stock that isn't selling: a special, a return to the supplier, or stop ordering it (untick **Include in suggested POs** on the product).
+
+---
+
+## Weekly finance routine
+
+For admins: only they see **Finance**. **Finance → Income allocation** works out how to split what lands in the Income account; it never moves money ([13.6](#136-income-allocation)). The dashboard tile **Next income allocation** shows the next allocation day and what's waiting for it.
+
+**Every Monday**
+
+1. **Supplier payments.** Mark the POs you paid last week as paid ([6.5a](#65a-mark-paid)), then check **Purchasing → Cash out** ([6.8](#68-cash-out)) for what falls due before the next allocation day. The Stock account has to cover them.
+2. **Receipts so far.** Optional mid-period: import the Income account's statement on **Income allocation** (**Import bank CSV**) to see what's in. Importing it again later only adds the new lines.
+
+**On each allocation day (the 10th and the 25th)**
+
+1. **Receipts.** Import the Income account's statement as a CSV, or add receipts by hand. Check the list: each line that quotes an order shows it in **Order** (an SO number, a portal ORD-… ref, or an Ordermentum invoice number).
+2. **Balances.** From internet banking, type in the Stock (negative if it's in overdraft), Vault and Profit balances. Click **Calculate**.
+3. **Warnings** at the top first: tax or payroll more than the receipts, prices estimated, nothing dispatched in the period.
+4. **Tax.** Check GST from sales by channel, and the company tax line if you've set a rate.
+5. **Payroll.** Check the staff and their days. Anyone who started or left since last time? Update **Accounts & settings → Staff** first.
+6. **Advice.** Stock against cost of goods and supplier payments due; the overdraft; Owner's Comp against director salaries; the Vault target.
+7. **Transfers.** Make them in internet banking from Income, with the references shown. **Copy all** or **Download CSV** helps.
+8. **Mark transfers done** once they've gone. The receipts are cleared for the next period.
+
+**On the last allocation day of a quarter** (25 March, 25 June, 25 September, 25 December by default)
+
+- **Profit:** the advice gives the 50% to distribute and the 50% to keep.
+- **Quarterly review:** each weight against its target, one point a quarter. Change the weights in **Accounts & settings** if you agree.
+- **Company tax:** confirm the rate, and whether the company is in profit, with your accountant.
+
+**Once a month**
+
+- On the dashboard, check **Shrinkage** and **Samples & gifts** against their budget. **Reports → Spoilage** ([14.3](#143-spoilage)) shows what was written off, and **Purchasing → Supplier credits** ([6.10](#610-supplier-credits)) which suppliers still owe you a credit.
 
 ---
 
@@ -241,25 +288,31 @@ Each user has one or more roles. The menu on the left only shows what your roles
 | See products, locations, stock, POs, orders | ✓ | ✓ | ✓ | ✓ | ✓ |
 | See suppliers, product costs, the Sync screen | ✓ | ✓ | | ✓ | ✓ |
 | Edit products, packs, costs; import products; turn batch tracking on or off | ✓ | ✓ | | | |
+| Barcode lookup | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Capture barcodes | ✓ | ✓ | ✓ | | |
+| Change, remove or move a barcode (including **Move it here**) | ✓ | ✓ | | | |
 | Edit locations and bins | ✓ | ✓ | | | |
 | Print bin labels | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Move stock between bins | ✓ | ✓ | ✓ | | |
 | Adjust or write off stock | ✓ | ✓ | | | |
+| Quarantine: write off, return to supplier, release | ✓ | ✓ | | | |
+| Give away (samples, gifts, favours, staff and internal use) | ✓ | ✓ | | | |
+| See Expiring soon | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Enter counts in a stocktake | ✓ | ✓ | ✓ | | |
 | Start, post or cancel a stocktake; dismiss count tasks | ✓ | ✓ | | | |
 | Edit suppliers; create, send, close and cancel POs | ✓ | ✓ | | ✓ | |
-| Approve POs, mark paid, set budgets, generate suggestions | ✓ | ✓ | | ✓ | |
-| See Reorder suggestions, Budgets, Cash out, Slow movers | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Approve POs, mark paid, set budgets, generate suggestions, mark supplier credits received | ✓ | ✓ | | ✓ | |
+| See Reorder suggestions, Budgets, Cash out, Slow movers, Supplier credits | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Receive deliveries | ✓ | ✓ | ✓ | | |
 | Accept an over-receipt | ✓ | ✓ | | (✓)¹ | |
 | Create orders and customers; cancel orders; change runs; substitute | ✓ | ✓ | | | |
-| Reports: Stock value & margin, Substitutions | ✓ | ✓ | | | |
+| Reports: Stock value & margin, Substitutions, Spoilage, stock insight reports; give-away budget; expiring settings | ✓ | ✓ | | | |
 | Pick & pack (phone/handheld), Pick lists (desktop), dispatch | ✓ | ✓ | ✓ | | |
 | Sync actions (push, retry, replay, map, enable) | ✓ | ✓ | | | |
 | See users and the audit log | ✓ | ✓ | | | |
 | Invite users, change roles or email, deactivate, reset 2FA | ✓ | | | | |
 | Company settings, delivery areas | ✓ | | | | |
-| Finance → Income allocation | ✓ | | | | |
+| Finance → Income allocation: accounts, staff, receipts, transfers | ✓ | | | | |
 
 ¹ Purchasing may accept over-receipts but can't open the receive screen. In practice, someone who can receive enters the delivery and a manager or admin ticks the box.
 
@@ -413,9 +466,13 @@ The amber box lists products still on the single "Unit" pack. That's fine if the
 
 **A barcode already on another pack** is refused with **This barcode is on SKU name (pack)**. If it's on the wrong one, tap **Move it here** and confirm. In one step it comes off the old pack and goes on the one you scanned for. The move is in the audit log of both products. Only admins and warehouse managers see the button: warehouse staff just get the message.
 
+![Capture barcodes: a barcode already on another pack](img/24-capture-barcodes.png)
+
 ### 4.5b Barcode lookup
 
 **Catalogue → Barcode lookup:** scan or type a barcode to see which product and pack it's on. Anyone who can see products can use it.
+
+![Barcode lookup](img/25-barcode-lookup.png)
 
 Admins and warehouse managers also get:
 
@@ -491,7 +548,9 @@ The app can't read the portal catalogue directly. Export the portal's products t
 
 1. Add products: **Apply to whole range**, one product at a time, or from the import preview, where **Turn on batch tracking for N of these** brings across the products it skipped for having stock movements.
 2. For each bin, enter the best-before, or leave **Unknown** ticked. Unknown stock never expires and is picked first, so it clears before anything received later.
-3. Click **Turn on**.
+3. Click **Turn on for N product(s)** and confirm.
+
+![Turn on batch tracking for a whole range](img/26-batch-tracking-on.png)
 
 Each bin's stock goes into a batch with lot `UNKNOWN`, through stock movements with the reason **Batch tracking enabled**. **On-hand quantities don't change.** It's in the audit log. From then on, receiving asks for a lot and best-before as normal.
 
@@ -503,7 +562,11 @@ On **Catalogue → Batch tracking**, click **Turn it off instead**. Admins and w
 
 1. Add products: a whole range of batch-tracked products, or one product at a time.
 2. Check the preview. For each bin it lists the batches that will merge (lot, best-before, quantity) and the on hand afterwards.
-3. Click **Turn off** and confirm.
+3. Click **Turn off for N product(s)** and confirm.
+
+![Turn off batch tracking: the preview](img/27-batch-tracking-off.png)
+
+In the example, the apple juice's two batches merge into one balance of 20. The orange juice is refused because a stocktake in progress covers its bin.
 
 In each bin, all the product's batches merge into one balance with no lot or best-before. It's done through stock movements with the reason **Batch tracking disabled**, and **on-hand quantities don't change**: the net change in every bin is zero. Each product gets an entry in the audit log, listing the batches merged in each bin. From then on, receiving stops asking for a lot and best-before, and picking no longer goes by best-before.
 
@@ -777,6 +840,8 @@ Inactive products are marked **inactive**. Click the SKU to see the product's st
 - When the credit note arrives, click **Mark received** and type the supplier's credit note number (optional). Purchasing, managers and admins can do this.
 - **Received** and **All** show past credits, with who marked them and when.
 
+![Supplier credits](img/49d-supplier-credits.png)
+
 ---
 
 ## 7. Stock
@@ -891,6 +956,8 @@ For batch-tracked products:
 
 Managers and admins can change **Expiring within (days)** and whether the 7am reorder email lists the batches that won't sell in time (on by default; the email itself is switched on in the reorder settings).
 
+![Expiring soon](img/53-expiring.png)
+
 ### 7.8 Quarantine
 
 For admins and warehouse managers. **Stock → Quarantine** lists everything in quarantine bins: product, bin, batch, best-before, quantity, value at today's average cost, **days** in quarantine (since the line last arrived in an empty bin) and the **reason** it went there.
@@ -902,6 +969,10 @@ Each line has three actions. Each can take part of the line.
 | **Write off** | Removes the stock as a write-off. Counts as spoilage ([14.3](#143-spoilage)). | A reason (a note for Spoiled and Other) |
 | **Return** | Sends the stock back to a supplier and opens a supplier credit for it at cost ([6.10](#610-supplier-credits)). Not spoilage: the money comes back. | The supplier (the batch's, else the product's usual supplier, is chosen for you) |
 | **Release** | Moves the stock back to a sellable bin. Not possible once past its best-before. | Why it's fit to sell again, and the bin |
+
+Click an action, fill in what it needs (quantity, reason, supplier or bin), and click **Confirm**.
+
+![Quarantine](img/54-quarantine.png)
 
 ### 7.9 Give away
 
@@ -918,6 +989,8 @@ For admins and warehouse managers. **Stock → Give away** records stock given a
 These reasons can only be recorded here. The normal adjust form and the quarantine write-off don't offer them. They aren't spoilage ([14.3](#143-spoilage)). They show in **Reports → Samples, gifts & favours** ([14.9](#149-samples-gifts--favours)).
 
 The panel on the right shows this month's spend at cost. Managers and admins can set a **monthly budget**. The bar turns red when spend goes over it. Leave the budget empty for none. Budget changes are in the audit log.
+
+![Give away](img/55-give-away.png)
 
 ---
 
@@ -1081,7 +1154,7 @@ When a café agrees to take another product instead of one that's short, a manag
 5. Enter a **Note**, such as "Accepted by Jane by phone 14/11". It's required.
 6. Click **Substitute**.
 
-[screenshot: Substitute dialog on the order page]
+![Substitute on the order page](img/76-substitute.png)
 
 **On the handheld:** a manager picking a line that comes up short can tap **Substitute…** after **Short / not found**, and use the same steps.
 
@@ -1177,7 +1250,7 @@ The scan box has two buttons:
 - The title says where you are, for example the pick list number, day and run.
 - **☰ (Menu)** opens the menu: **Dashboard**, **Pick & pack (phone/handheld)**, **Pick lists (desktop)**, **Orders** and **Capture barcodes** (those your role allows), and **Log out**.
 
-[screenshot: handheld menu open]
+![The handheld menu](img/88-handheld-menu.png)
 
 **Leaving with lines still to pick.** If you tap Back, a menu link or Log out while lines are left to pick, **Leave this screen?** asks first, with how many lines are left. **Stay** is the first button, so a stray scan can't leave by accident. **Leave** goes; the list stays assigned to you, and **Continue** in the queue takes you back.
 
@@ -1324,7 +1397,7 @@ A run is a **delivery date** plus a **delivery area**.
 - Orders must be in by **1:00 pm on the business day before** delivery.
 - Business days are Monday to Friday.
 - Public holidays aren't taken into account yet.
-- Areas marked **next-day** also deliver on any weekday.
+- Some areas also take **next-day** deliveries on set weekdays: the Brisbane CBD on Monday, Tuesday, Thursday and Friday (never Wednesday), and the north to Caboolture on any weekday. These orders show a **Next-day** badge in the order list and pick queue. A date that is neither the run day nor a next-day weekday is flagged "Not a delivery day".
 
 **Change the run of one order** (managers and admins): on the order page, next to **Run**, click **Change**, choose the area and date, and click **Save**. A run set by hand stays put.
 
@@ -1339,7 +1412,7 @@ For admins: **Admin → Delivery areas**.
 1. Click **Edit** on an area, or **Add area**.
 2. Enter the **Code** and **Name**.
 3. Tap the delivery weekdays.
-4. Tick **Next-day delivery on any weekday** if it applies.
+4. Under **Next-day deliveries on**, tap the weekdays the area takes next-day orders (leave them all off for no next-day).
 5. List the places, one per line:
    - `4019` for the whole postcode, or
    - `4019 Clontarf` for one suburb, when a postcode is split between areas.
@@ -1503,6 +1576,8 @@ The order can be given as the BWMS number (SO-2026-00042), the portal's order re
 
 Use one or the other for the same money, or it's counted twice. **Remove** takes out a receipt entered by mistake.
 
+![Income allocation: period, balances and receipts](img/110-allocation.png)
+
 **2. Period and balances.** The allocation day's period runs from the day after the last allocation's period to the day before the allocation day (the 25th covers the 10th to the 24th). Change the dates if you need to. Account balances are optional: enter them to check the Stock overdraft, supplier payments and the Vault target (a negative Stock balance is the overdraft). Click **Calculate**.
 
 **3. Tax first** (PF3, 1012):
@@ -1511,8 +1586,12 @@ Use one or the other for the same money, or it's counted twice. **Remove** takes
   - **Accrual basis** (default): the GST on those sales.
   - **Cash basis** (a setting): the GST inside the receipts: each receipt by the taxable share of the order it pays, or of the period's sales if it isn't matched to an order.
 - **GST credits** on stock received in the period are shown with a **net GST payable estimate**, for information. The full GST collected is set aside unless **Net off GST credits** is ticked in settings.
-- **Company income tax provision:** a % of the period's net profit estimate (sales ex GST − cost of goods − the OpEx and Owner's Comp transfers), never negative. **Off (0%) until you set a rate**; shown only when it's above 0. Confirm the rate, and whether the company is in profit, with your accountant.
+- **Company income tax provision:** a % of the period's net profit estimate (sales ex GST − cost of goods − Payroll − the OpEx and Owner's Comp transfers), never negative. **Off (0%) until you set a rate**; shown only when it's above 0. Confirm the rate, and whether the company is in profit, with your accountant.
 - If Tax is more than the receipts, it's capped at the receipts with a warning, and nothing goes to the other accounts.
+
+![Tax: GST by channel and the company tax provision](img/111-allocation-tax.png)
+
+In the example the period made a loss once Payroll is taken off, so no company tax is set aside.
 
 **Payroll** (PF8, once a staff member is active) comes off next, after Tax and before the split. For each active staff member it adds up their wages for the days of the period they're employed, plus super:
 
@@ -1523,9 +1602,17 @@ Use one or the other for the same money, or it's counted twice. **Remove** takes
 
 The page shows each person and the total. With an **estimated PAYG withholding** % set (off by default), it also shows the PAYG line: the part of gross wages paid to the ATO from Payroll. It's inside the wages, so the transfer doesn't change. If Tax and Payroll together are more than the receipts, a warning shows the shortfall and nothing is left for the other accounts. The advice says what % of receipts Payroll is, and warns when it pushes Stock below the period's cost of goods. The company tax profit estimate takes Payroll off, like cost of goods.
 
+![Payroll for the period](img/112-allocation-payroll.png)
+
+In the example, Taylor started during the period, so they're paid only for the days since they started.
+
 **4. Transfers.** What's left after Tax and Payroll is split by the weights of Stock, Owner's Comp, OpEx, Profit and Vault (and Debt Service when it's on), rescaled to 100%. Each account's amount is to the cent, the rounding remainder goes to Stock, and the total always equals the receipts. Each line has its Xero code and a reference such as `PF ALLOC 25-NOV Stock`. **Copy $** copies one amount; **Copy all** copies every line; **Download CSV** gives a file for internet banking.
 
+![Transfers, in order: Tax, Payroll, then the weighted split](img/113-allocation-transfers.png)
+
 **5. Mark transfers done** once they're made in internet banking. It records the allocation (one per allocation day) and takes the receipts, so the next allocation starts from zero. If the receipts changed since you calculated, it asks you to check again. **History** lists every allocation with each account's amount and the totals, with a CSV for each.
+
+![History](img/115-allocation-history.png)
 
 **Advice** notes never change the split; change the weights in settings if you agree:
 
@@ -1534,10 +1621,18 @@ The page shows each person and the total. With an **estimated PAYG withholding**
 - **Vault:** against 4–8 weeks of fixed costs (settings). At the top of the range: "target reached — stop feeding, redirect".
 - **Profit:** on the last allocation of a quarter, distribute 50% and keep 50%, with the amounts.
 - **Quarterly review** (last allocation of a quarter): each weight against its target weight, moving 1 point a quarter toward it.
+- **Payroll:** what % of receipts it is, and a warning when it leaves Stock short of the period's cost of goods.
+- **Debt Service** (when on): how much it gets, and the order to pay debts off.
 
-**Accounts & settings:** each account's name, Xero code, purpose, bank, **last 4 digits only** (never the full account number), weight and target weight; Debt Service (temporary, off until ticked) and its payoff order (supplier credit → ATO → business loan → equipment finance); allocation days; GST basis; net off GST credits; company tax %; fixed costs a week; Vault weeks; director salaries a fortnight; PAYG withholding %.
+![Advice](img/114-allocation-advice.png)
 
-**Staff** (on the same page): name, role, pay type (hourly or salary), rate, hours a week, super % (default 12%), start and end dates, active. Keep no TFNs, bank details or other personal data here: payroll itself stays in Xero Payroll. Set the Payroll account's Xero code in the accounts table. Every change, staff member, receipt, import and allocation is in the audit log.
+**Accounts & settings:** each account's name, Xero code, purpose, bank, **last 4 digits only** (never the full account number), weight and target weight; Debt Service (temporary, off until ticked) and its payoff order (supplier credit → ATO → business loan → equipment finance); allocation days; GST basis; net off GST credits; company tax %; fixed costs a week; Vault weeks; director salaries a fortnight; PAYG withholding %. Open it with **Accounts & settings** at the top of **Income allocation**, and click **Save settings**.
+
+![Income allocation settings](img/116-allocation-settings.png)
+
+**Staff** (on the same page): name, role, pay type (hourly or salary), rate, hours a week, super % (default 12%), start and end dates, active. Keep no TFNs, bank details or other personal data here: payroll itself stays in Xero Payroll. Set the Payroll account's Xero code in the accounts table. **Add staff member** adds someone; **Edit** changes them; untick **Active** for someone who has left (keeping their record), or **Remove**. Payroll stays **Off until a staff member is active**. Every change, staff member, receipt, import and allocation is in the audit log.
+
+![Staff](img/117-allocation-staff.png)
 
 ---
 
@@ -1555,7 +1650,7 @@ For admins and warehouse managers, under **Reports** in the menu; the drop repor
 
 **Save delivery settings** saves the delivery cost and free-delivery figure for everyone.
 
-[screenshot: Reports → Stock value & margin]
+![Stock value & margin](img/101-margin.png)
 
 ### 14.2 Substitutions
 
@@ -1573,6 +1668,8 @@ For admins and warehouse managers, under **Reports** in the menu; the drop repor
 - **Show every write-off** lists each one with its bin, batch, cost and note.
 
 Export as **XLSX** or **CSV** (the summary is grouped the way the screen is). Returns to suppliers aren't spoilage and aren't counted.
+
+![Spoilage](img/102-spoilage.png)
 
 Only the **loss reasons** set in **Company settings** ([13.4](#134-company-settings)) count. Samples, tastings, gifts, favours, staff use and internal use are not spoilage. They keep their reason and are left out of the totals, the % and the trend. A write-off with no reason still counts.
 
@@ -1602,6 +1699,8 @@ Money is ex GST and at cost unless a report says otherwise. **Export** gives the
   - **Fill rate:** good stock received ÷ ordered, on finished POs. Damaged, rejected and over-delivered stock don't count towards it.
 - **Show every receipt line** lists each line with its receipt, PO, accepted, damaged, rejected and the reason.
 
+![Stock received](img/103-received.png)
+
 ### 14.6 Stock sold
 
 **Reports → Stock sold** shows stock dispatched in the dates. A sale counts on the day its pick list was dispatched.
@@ -1619,6 +1718,8 @@ On the page:
 - **Top / bottom products and customers**, ranked by GP.
 - **Stopped ordering a product they used to buy:** customers who bought a product on 3 or more orders in the 26 weeks to the end date, then stopped. "Stopped" means it's been more than twice their usual gap, and at least 4 weeks. **Still orders other things** means they're still a customer, just not for that product.
 
+![Stock sold](img/104-sold.png)
+
 ### 14.7 Stock reconciliation
 
 **Reports → Stock reconciliation** accounts for every unit of each SKU over the dates (base units):
@@ -1634,6 +1735,8 @@ On the page:
   - It's valued at the cost on each movement, else today's cost. Click the figure to see the movements behind it.
 - **Shrinkage %** = unexplained loss ÷ cost of goods sold in the same dates, per range and overall.
 - SKUs are listed biggest unexplained loss first. Tick **Only SKUs with a loss or difference** to hide the rest.
+
+![Stock reconciliation](img/105-reconciliation.png)
 
 ### 14.8 Exceptions & audit
 
@@ -1651,6 +1754,8 @@ On the page:
 
 Changes to the settings are recorded in the audit log.
 
+![Exceptions & audit](img/106-exceptions.png)
+
 ### 14.9 Samples, gifts & favours
 
 **Reports → Samples, gifts & favours** shows everything recorded on **Stock → Give away** ([7.9](#79-give-away)) in the dates, at cost.
@@ -1661,6 +1766,8 @@ Changes to the settings are recorded in the audit log.
   - It's **pending** until the days have passed with no order. Pending samples are left out of the %.
   - The tiles show the conversion %: samples followed by an order ÷ samples whose window has ended.
 - **Show every give-away** lists each one with its purpose and who approved it.
+
+![Samples, gifts & favours](img/107-giveaways.png)
 
 ---
 

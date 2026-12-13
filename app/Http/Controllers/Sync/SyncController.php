@@ -9,6 +9,7 @@ use App\Jobs\PushPortalStock;
 use App\Models\ChannelListing;
 use App\Models\ChannelUnmappedVariant;
 use App\Models\IntegrationInbox;
+use App\Models\Order;
 use App\Models\OrderSubstitution;
 use App\Models\Product;
 use App\Models\SyncAttempt;
@@ -18,6 +19,7 @@ use App\Support\MailHealth;
 use App\Support\PackQty;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
@@ -66,9 +68,7 @@ class SyncController extends Controller
             // Ordermentum only decrements tracked items at order placement (confirmed 2026-10-27).
             'untracked' => (clone $listings)->whereIn('remote_status', ['untracked', 'missing'])->with('product:id,sku,name')->orderBy('id')->limit(200)->get()
                 ->map(fn (ChannelListing $l) => $this->listingRow($l)),
-            'inbox' => IntegrationInbox::where('channel', self::CHANNEL)
-                ->when($filters['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
-                ->latest('id')->limit(50)->get(['id', 'event', 'external_id', 'status', 'signature_status', 'attempts', 'error', 'created_at', 'processed_at']),
+            'inbox' => $this->inboxRows($filters['status'] ?? null),
             'inboxCounts' => IntegrationInbox::where('channel', self::CHANNEL)->groupBy('status')->selectRaw('status, COUNT(*) AS n')->pluck('n', 'status'),
             'unmappedVariants' => $unmappedVariants->map(fn (ChannelUnmappedVariant $v) => [
                 'id' => $v->id, 'channel' => $v->channel, 'external_variant_id' => $v->external_variant_id, 'external_sku' => $v->external_sku, 'name' => $v->name,
@@ -158,10 +158,23 @@ class SyncController extends Controller
         if (! in_array($inbox->event, OrderInbox::ORDER_EVENTS, true) || ! $inbox->external_id) {
             throw ValidationException::withMessages(['inbox' => 'Only order events can be replayed.']);
         }
+        if ($inbox->status === IntegrationInbox::STATUS_DISMISSED) {
+            throw ValidationException::withMessages(['inbox' => 'This order was dismissed. It comes back by itself if it changes in Ordermentum.']);
+        }
         $this->inbox->requeue($inbox);
         Audit::record('sync_inbox_replayed', meta: ['inbox_id' => $inbox->id, 'order' => $inbox->external_id]);
 
         return back()->with('success', 'Replay queued.');
+    }
+
+    /** Dismiss a parked order (and its other parked events): inbox only, never an order or stock. */
+    public function dismiss(Request $request, IntegrationInbox $inbox): RedirectResponse
+    {
+        $reason = trim($request->validate(['reason' => ['required', 'string', 'max:255']])['reason']);
+        $count = $this->inbox->dismiss($inbox, $request->user(), $reason);
+        Audit::record('sync_inbox_dismissed', meta: ['inbox_id' => $inbox->id, 'order' => $inbox->external_id, 'events' => $count, 'reason' => $reason]);
+
+        return back()->with('success', "Order {$inbox->external_id} dismissed ({$count} event(s)).");
     }
 
     public function map(Request $request, ChannelUnmappedVariant $variant): RedirectResponse
@@ -206,6 +219,22 @@ class SyncController extends Controller
         $channel === 'portal'
             ? PushPortalStock::request($productIds, force: true)
             : PushOrdermentumStock::request($productIds, force: true);
+    }
+
+    /** The latest 50 Ordermentum events, with who dismissed them and whether they can be. */
+    private function inboxRows(?string $status): Collection
+    {
+        $rows = IntegrationInbox::where('channel', self::CHANNEL)->when($status, fn ($q, $s) => $q->where('status', $s))
+            ->with('dismisser:id,name')->latest('id')->limit(50)
+            ->get(['id', 'channel', 'event', 'external_id', 'status', 'signature_status', 'attempts', 'error', 'created_at', 'processed_at', 'dismissed_at', 'dismissed_by', 'dismiss_reason']);
+        $inBwms = Order::where('channel', self::CHANNEL)->whereIn('external_ref', $rows->pluck('external_id')->filter()->unique())->pluck('external_ref')->flip();
+
+        return $rows->map(fn (IntegrationInbox $i) => [
+            ...$i->only(['id', 'event', 'external_id', 'status', 'signature_status', 'attempts', 'error', 'created_at', 'processed_at', 'dismiss_reason']),
+            'dismissed_at' => $i->dismissed_at?->toIso8601String(),
+            'dismissed_by' => $i->dismisser?->name,
+            'dismissable' => OrderInbox::isOrderEvent($i) && in_array($i->status, IntegrationInbox::dismissableStatuses(isset($inBwms[$i->external_id])), true),
+        ]);
     }
 
     /** @return array<string, mixed> */

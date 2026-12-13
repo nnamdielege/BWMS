@@ -14,6 +14,9 @@
 
 use App\Enums\MovementType;
 use App\Enums\OrderChannel;
+use App\Models\AllocationAccount;
+use App\Models\AllocationReceipt;
+use App\Models\AllocationStaff;
 use App\Models\Batch;
 use App\Models\Category;
 use App\Models\ChannelListing;
@@ -30,17 +33,25 @@ use App\Models\Range;
 use App\Models\ReasonCode;
 use App\Models\SalesHistory;
 use App\Models\Setting;
+use App\Models\StockBalance;
 use App\Models\Supplier;
 use App\Models\SyncAttempt;
 use App\Models\User;
 use App\Models\UserInvitation;
+use App\Services\Finance\AllocationMath;
+use App\Services\Finance\AllocationSettings;
+use App\Services\Finance\IncomeAllocator;
 use App\Services\Orders\ChannelOrderData;
 use App\Services\Orders\OrderService;
+use App\Services\Orders\PickListService;
 use App\Services\Orders\PickPackService;
 use App\Services\Purchasing\PurchaseOrderService;
 use App\Services\Purchasing\ReceivingService;
 use App\Services\Purchasing\ReorderService;
+use App\Services\Stock\AdjustmentService;
 use App\Services\Stock\CountTaskService;
+use App\Services\Stock\GiveawayService;
+use App\Services\Stock\QuarantineService;
 use App\Services\Stock\MovementDraft;
 use App\Services\Stock\StockLedger;
 use App\Services\Stock\StocktakeService;
@@ -94,6 +105,8 @@ Setting::put([
     'company.address' => "1 Example Street\nClontarf QLD 4019", 'company.phone' => '07 0000 0000',
     'company.email' => 'orders@example.com', 'company.delivery_address' => "Clontarf Warehouse\n1 Example Street, Clontarf QLD 4019",
     'po.terms' => 'Please quote the PO number on your delivery docket and invoice. Deliveries Mon–Fri 6 am – 2 pm.',
+    // Never the real owner's address (the config default) in a screenshot.
+    Setting::REORDER_EMAIL_TO => 'owner@example.com',
 ]);
 
 // --- Locations ----------------------------------------------------------------
@@ -126,6 +139,13 @@ $product = function (array $p, array $packs) {
         $u = $prod->units()->create(['name' => $name, 'base_qty' => $qty, 'is_base' => $qty === 1, 'purchasable' => true, 'sellable' => true,
             'default_purchase' => $purchase, 'default_sale' => $sale]);
         foreach ($barcodes as $code) {
+            // Real barcodes carry a GS1 check digit (Capture barcodes refuses a wrong one): give the demo ones a right one.
+            $body = substr($code, 0, -1);
+            $sum = 0;
+            for ($i = strlen($body) - 1, $w = 3; $i >= 0; $i--, $w = $w === 3 ? 1 : 3) {
+                $sum += (int) $body[$i] * $w;
+            }
+            $code = $body.((10 - $sum % 10) % 10);
             $u->barcodes()->create(['barcode' => $code, 'type' => strlen($code) === 13 ? 'ean13' : 'other']);
         }
     }
@@ -398,7 +418,129 @@ Product::where('sku', 'HCB-ORIG-250')->update(['safety_stock_days' => 5]);
 Product::where('sku', 'BAYK-GIN-330')->update(['auto_reorder' => false]); // ordered by hand
 $suggested = app(ReorderService::class)->draftPurchaseOrders();
 
+// --- Four weeks of dispatched sales (Stock sold, reconciliation, GST in Income allocation) ------------
+// Back-dated with Carbon::setTestNow, to customers outside every delivery area so they stay off the runs.
+// Eggs are GST-free, so the GST figures show both kinds of sale.
+$eggs = $product(['sku' => 'EGG-FR-15', 'name' => 'Free-range Eggs (tray of 15)', 'category_id' => $cats['milk']->id, 'base_unit' => 'tray', 'is_chilled' => true,
+    'sell_price' => '7.50', 'sell_channels' => 'both', 'gst_free' => true], [['Tray', 1, ['9300000000109'], true, true]]);
+$eggs->forceFill(['avg_cost' => '4.6000'])->save();
+$ledger->post([new MovementDraft($eggs, $b['C12'], 120, MovementType::OpeningBalance, 'demo:eggs:opening')], $manager);
+$P['cbo']->forceFill(['avg_cost' => '2.2000'])->save();
+$far = [
+    $cust('C-COAST', 'Coastline Deli (demo)', '9 Sample Street', 'Bundaberg', '4670'),
+    $cust('C-RIDGE', 'Ridgeline Bakery (demo)', '22 Example Road', 'Toowoomba', '4350'),
+    $cust('C-PORT', 'Harbourside Kiosk (demo)', '5 Test Wharf', 'Townsville', '4810'),
+];
+$pickLists = app(PickListService::class);
+$history = [];
+foreach ([[25, 0, OrderChannel::Ordermentum], [21, 1, OrderChannel::Portal], [18, 2, OrderChannel::Manual], [14, 0, OrderChannel::Ordermentum],
+    [10, 1, OrderChannel::Portal], [7, 2, OrderChannel::Ordermentum], [4, 0, OrderChannel::Manual], [2, 1, OrderChannel::Portal]] as $i => [$ago, $who, $ch]) {
+    Carbon::setTestNow($today->copy()->subDays($ago)->setTime(10, 30));
+    $extra = $i % 2 === 0 ? [$P['tea'], $unit('tea', 1), 1, '9.50'] : [$P['cup'], $unit('cup', 1), 2, '6.80'];
+    $order = $manual($far[$who], [[$P['cbo'], $unit('cbo', 1), 12, '3.20'], [$eggs, $eggs->units->first(), 6, '7.50'], $extra], ['short_ship_policy' => 'cancel']);
+    $order->forceFill(['channel' => $ch] + match ($ch) {
+        OrderChannel::Portal => ['external_ref' => 'ORD-'.(77800 + $i)],
+        OrderChannel::Ordermentum => ['external_ref' => (string) Str::uuid(), 'channel_invoice_number' => 'INV-'.str_pad((string) (4500 + $i), 6, '0', STR_PAD_LEFT)],
+        default => [],
+    })->save();
+    $pl = $pickLists->create($manager, $site, [$order->id])['pickList'];
+    $pickLists->recordPicked($pl, $pl->lines()->pluck('qty_to_pick_base', 'id')->all());
+    $pickLists->dispatch($pl->fresh(), $manager);
+    $history[] = $order->fresh();
+}
+
+// --- Spoilage, unexplained loss, quarantine and a return to supplier ------------------------------
+$reason = fn (string $code) => ReasonCode::where('code', $code)->firstOrFail();
+$batchOf = fn (Product $p, string $lot) => Batch::where('product_id', $p->id)->where('lot_code', $lot)->firstOrFail();
+$adjust = app(AdjustmentService::class);
+Carbon::setTestNow($today->copy()->subDays(16)->setTime(8, 15));
+$adjust->adjust($manager, $P['oat'], $b['C11'], -6, $reason('SPOILED'), 'Cool room door left open overnight', (string) Str::uuid(), $batchOf($P['oat'], 'NOM-1027'));
+Carbon::setTestNow($today->copy()->subDays(9)->setTime(13, 5));
+$adjust->adjust($manager, $P['cbv'], $b['A12'], -4, $reason('DAMAGED'), 'Carton dropped from the top shelf', (string) Str::uuid(), $batchOf($P['cbv'], 'HCV2610A'));
+Carbon::setTestNow($today->copy()->subDays(6)->setTime(21, 40)); // after hours: shows on Exceptions & audit
+$adjust->adjust($manager, $P['syr'], $b['A22'], -1, $reason('LOST'), 'Missing from the shelf', (string) Str::uuid());
+Carbon::setTestNow($today->copy()->subDays(3)->setTime(11, 20));
+$adjust->adjust($manager, $P['tea'], $b['A21'], -1, $reason('LOST'), 'Not found at the shelf check', (string) Str::uuid());
+Carbon::setTestNow($today->copy()->subDays(2)->setTime(9, 0));
+$quarantine = app(QuarantineService::class);
+$qBin = Location::where('parent_id', $site->id)->where('code', 'QUARANTINE')->firstOrFail();
+$quarantine->moveIn($manager, $P['oj'], $b['C12'], $qBin, 12, 'expired', (string) Str::uuid(), $batchOf($P['oj'], 'CPJ-1020'), 'Past best-before on arrival');
+$quarantine->writeOff($manager, $P['oat'], $qBin, 3, $reason('DAMAGED'), (string) Str::uuid(), $batchOf($P['oat'], 'NOM-1027'), 'Crushed crate from the delivery');
+$quarantine->returnToSupplier($manager, $P['oat'], $qBin, 3, $dairy, (string) Str::uuid(), $batchOf($P['oat'], 'NOM-1027'), 'Picked up by the driver, credit promised');
+Carbon::setTestNow();
+
+// --- Give-aways (Stock → Give away, its report and the dashboard tile) -----------------------------
+Setting::put([Setting::GIVEAWAY_BUDGET => '150']);
+$give = app(GiveawayService::class);
+foreach ([[12, $P['cbo'], $unit('cbo', 1), 6, $reason('SAMPLE'), $C['redcl'], null, 'Tasting for the new cold brew menu'],
+    [8, $P['cup'], $unit('cup', 1), 2, $reason('GIFT'), null, 'Clontarf school P&C (demo)', 'Cups for the school fete'],
+    [5, $P['kgin'], $unit('kgin', 1), 4, $reason('SAMPLE'), $C['gold'], null, 'New café: trying kombucha'],
+    [1, $P['tea'], $unit('tea', 1), 1, $reason('STAFF'), null, 'Warehouse team', 'Staff room']] as [$ago, $p, $u, $packs, $r, $to, $name, $purpose]) {
+    // Recorded today: costs only exist from the demo receipts, which are posted today.
+    $from =$p->id === $P['kgin']->id ? $b['C12'] : ($p->id === $P['cbo']->id ? $b['A12'] : ($p->id === $P['tea']->id ? $b['A21'] : $b['A22']));
+    $batch = $p->is_batch_tracked ? Batch::whereIn('id', StockBalance::where('product_id', $p->id)->where('location_id', $from->id)->where('on_hand', '>', 0)->select('batch_id'))
+        ->orderBy('best_before')->first() : null;
+    $give->record($manager, $p, $u, $packs, $from, $batch, $r, $to, $name, $purpose, $manager, (string) Str::uuid());
+}
+Carbon::setTestNow();
+
+// --- Batch tracking: two ranges with nothing on an open pick list, to show "Apply to whole range" -----
+// Fresh produce (eggs and honey, not batch-tracked yet) to turn on; Juices (two batches of apple, and
+// orange juice past its best-before in quarantine) to turn off.
+$fresh = Range::create(['name' => 'Fresh produce']);
+$honey = $product(['sku' => 'HNY-RAW-500', 'name' => 'Raw Honey 500 g', 'category_id' => $cats['syrup']->id, 'range_id' => $fresh->id, 'base_unit' => 'jar',
+    'sell_price' => '8.90', 'sell_channels' => 'portal'], [['Jar', 1, [], true, true]]);
+$ledger->post([new MovementDraft($honey, $b['A21'], 24, MovementType::OpeningBalance, 'demo:honey:opening')], $manager);
+$eggs->update(['range_id' => $fresh->id]);
+$juices = Range::create(['name' => 'Juices']);
+$apple = $product(['sku' => 'CPJ-APL-1L', 'name' => 'Cold-pressed Apple Juice 1 L', 'category_id' => $cats['juice']->id, 'range_id' => $juices->id, 'base_unit' => 'bottle',
+    'is_chilled' => true, 'is_batch_tracked' => true, 'shelf_life_days' => 14, 'sell_price' => '6.50', 'sell_channels' => 'ordermentum'], [['Bottle', 1, [], true, true]]);
+$ledger->post([
+    new MovementDraft($apple, $b['C12'], 8, MovementType::OpeningBalance, 'demo:apple:1', Batch::findOrCreateFor($apple, 'CPA-1101', $d(6))),
+    new MovementDraft($apple, $b['C12'], 12, MovementType::OpeningBalance, 'demo:apple:2', Batch::findOrCreateFor($apple, 'CPA-1112', $d(12))),
+], $manager);
+$P['oj']->update(['range_id' => $juices->id]);
+
+// --- Finance → Income allocation ------------------------------------------------------------------
+foreach (['income' => ['Demo Bank', '1010'], 'tax' => ['Demo Bank', '1012'], 'stock' => ['Demo Bank', '1011'], 'owners_comp' => ['Demo Bank', '1013'],
+    'opex' => ['Demo Bank', '1014'], 'profit' => ['Demo Bank', '1015'], 'vault' => ['Other Demo Bank', '1016'], 'payroll' => ['Demo Bank', '1017']] as $role => [$bank, $last4]) {
+    AllocationAccount::where('role', $role)->update(['institution' => $bank, 'last4' => $last4] + ($role === 'payroll' ? ['xero_code' => '1017'] : []));
+}
+Setting::put([AllocationSettings::FIXED_COSTS_WEEKLY => '2500', AllocationSettings::DIRECTOR_SALARIES => '3000', AllocationSettings::COMPANY_TAX_RATE => '25']);
+Auth::setUser($admin);
+AllocationStaff::create(['name' => 'Jordan Demo', 'role' => 'Warehouse hand', 'pay_type' => 'hourly', 'rate' => 30, 'hours_per_week' => 20, 'super_percent' => 12,
+    'start_date' => $d(-200), 'is_active' => true]);
+AllocationStaff::create(['name' => 'Taylor Demo', 'role' => 'Driver', 'pay_type' => 'salary', 'rate' => 58000, 'super_percent' => 12,
+    'start_date' => $d(-6), 'is_active' => true]);
+AllocationStaff::create(['name' => 'Casey Demo', 'role' => 'Casual picker', 'pay_type' => 'hourly', 'rate' => 32, 'hours_per_week' => 8, 'super_percent' => 12,
+    'start_date' => $d(-300), 'end_date' => $d(-40), 'is_active' => false]);
+AllocationStaff::syncPayrollAccount();
+
+$allocator = app(IncomeAllocator::class);
+$days = AllocationSettings::days();
+$next = AllocationMath::nextDate($today->toDateString(), $days);
+$prev = AllocationMath::previousDate($next, $days);
+$last = $allocator->defaults($prev);
+foreach ([[2, 'Card settlement', 3120.40], [5, 'Direct credit Pelican Beach Cafe', 1480.00], [9, 'Card settlement', 2905.15]] as [$offset, $desc, $amount]) {
+    $allocator->addReceipt($admin, ['received_on' => Carbon::parse($last['from'])->addDays(min($offset, 13))->toDateString(), 'description' => $desc, 'amount' => $amount]);
+}
+$run = $allocator->record($admin, $prev, $last['from'], $last['to'], [], AllocationMath::cents(AllocationReceipt::waiting()->sum('amount')));
+
+// This period's bank statement, imported as a CSV: matched to orders by SO number, portal ORD- ref and Ordermentum invoice number.
+$fmt = fn (int $ago) => Carbon::parse($today)->subDays(min($ago, (int) Carbon::parse($prev)->diffInDays($today)))->format('d/m/Y');
+$allocator->import($admin, [
+    ['Date', 'Description', 'Amount', 'Balance'],
+    [$fmt(6), 'Direct credit Coastline Deli '.$history[6]->number, '106.20', '0'],
+    [$fmt(5), 'Stripe payout '.$history[7]->external_ref, '109.20', '0'],
+    [$fmt(5), 'Ordermentum '.$history[5]->channel_invoice_number, '106.20', '0'],
+    [$fmt(4), 'Card settlement', '2840.55', '0'],
+    [$fmt(3), 'Bank fee', '-12.00', '0'],
+    [$fmt(2), 'Card settlement', '3315.90', '0'],
+    [$fmt(1), 'Direct credit Jetty Espresso Bar', '1265.00', '0'],
+], 'demo-statement.csv');
+
 echo "Demo data ready.\n";
+echo "Income allocation: last run {$run->allocation_date->toDateString()}, next {$next}.\n";
 echo 'Suggested POs: '.$suggested->map(fn ($r) => $r['po']->number.' '.$r['po']->supplier->name)->implode(', ').PHP_EOL;
 echo 'Admin: alex.admin@example.com / demo-password-1, TOTP secret '.TOTP_SECRET.PHP_EOL;
 echo "Zone 1 pick list {$list->number} (Sam), packed list {$list2->number} (Casey). Run {$run->id} / {$goldRun->id}\n";

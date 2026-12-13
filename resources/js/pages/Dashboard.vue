@@ -4,8 +4,9 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { money } from '@/lib/money';
 import { type BreadcrumbItem, type SharedData } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 
-defineProps<{
+const props = defineProps<{
     widgets: {
         oversold?: { id: number; number: string; channel: string; oversold: boolean; needs_review: boolean }[];
         awaiting_pick?: number;
@@ -24,6 +25,7 @@ defineProps<{
         };
         allocation?: { next_date: string; waiting_count: number; waiting_total: number };
         sync_failures_24h?: number;
+        ordermentum_parked?: { needs_mapping: number; needs_attention: number; failed: number };
         negative_bins?: { total: number; rows: { product_id: number; sku: string; name: string; on_hand: number; bin: string }[] };
         count_tasks?: {
             total: number;
@@ -42,6 +44,10 @@ defineProps<{
 }>();
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Dashboard', href: '/dashboard' }];
+const parkedTotal = computed(() => {
+    const p = props.widgets.ordermentum_parked;
+    return p ? p.needs_mapping + p.needs_attention + p.failed : 0;
+});
 const page = usePage<SharedData>();
 
 const startCount = (locationId: number) =>
@@ -167,6 +173,14 @@ const dismiss = (id: number) => {
                     <div class="text-sm text-muted-foreground">Sync failures (last 24 h)</div>
                     <div class="text-3xl font-semibold tabular-nums" :class="{ 'text-red-600': widgets.sync_failures_24h }">
                         {{ widgets.sync_failures_24h }}
+                    </div>
+                </Link>
+                <Link v-if="widgets.ordermentum_parked" :href="route('sync.index')" class="rounded-lg border p-4 hover:bg-muted">
+                    <div class="text-sm text-muted-foreground">Ordermentum orders waiting</div>
+                    <div class="text-3xl font-semibold tabular-nums" :class="{ 'text-red-600': parkedTotal }">{{ parkedTotal }}</div>
+                    <div v-if="parkedTotal" class="text-xs text-muted-foreground">
+                        {{ widgets.ordermentum_parked.needs_mapping }} need mapping · {{ widgets.ordermentum_parked.needs_attention }} need attention ·
+                        {{ widgets.ordermentum_parked.failed }} failed
                     </div>
                 </Link>
                 <Link v-if="widgets.awaiting_putaway" :href="route('stock.index')" class="rounded-lg border p-4 hover:bg-muted">

@@ -49,8 +49,8 @@ class DeliverySchedulerTest extends TestCase
         // 2026-11-02 is a Monday.
         $this->assertSame('2026-11-03', $this->next('GOLDCOAST', '2026-11-02 12:59'), 'Gold Coast is Tuesday; in before Monday 1 pm');
         $this->assertSame('2026-11-10', $this->next('GOLDCOAST', '2026-11-02 13:00'), 'Missed the cutoff: next Tuesday');
-        $this->assertSame('2026-11-09', $this->next('NORTH', '2026-11-06 12:00'), 'Monday run: cutoff is Friday 1 pm');
-        $this->assertSame('2026-11-16', $this->next('NORTH', '2026-11-06 14:00'));
+        $this->assertSame('2026-11-05', $this->next('WEST', '2026-11-04 12:00'), 'Thursday run: cutoff is Wednesday 1 pm');
+        $this->assertSame('2026-11-12', $this->next('WEST', '2026-11-04 14:00'), 'Missed it: next Thursday');
         $this->assertSame('2026-11-06', $this->next('CBDSOUTH', '2026-11-05 09:00'), 'Friday area');
         $this->assertSame('2026-11-04', $this->next('SUNCOAST', '2026-11-02 10:00'), 'Wednesday area');
     }
@@ -61,6 +61,9 @@ class DeliverySchedulerTest extends TestCase
         $this->assertSame('2026-11-05', $this->next('ZONE2', '2026-11-03 13:30'), 'Tue after 1 pm -> Thu');
         $this->assertSame('2026-11-09', $this->next('ZONE3', '2026-11-06 12:00'), 'Fri before 1 pm -> Mon');
         $this->assertSame('2026-11-10', $this->next('ZONE1', '2026-11-06 14:00'), 'Fri after 1 pm -> Tue (Monday cutoff was Friday 1 pm)');
+        $this->assertSame('2026-11-09', $this->next('NORTH', '2026-11-06 12:00'), 'North of Brisbane: Fri before 1 pm -> Mon');
+        $this->assertSame('2026-11-10', $this->next('NORTH', '2026-11-06 14:00'), 'North of Brisbane: Fri after 1 pm -> Tue, not the next Monday run');
+        $this->assertSame('2026-11-05', $this->next('NORTH', '2026-11-04 10:00'), 'North of Brisbane: Wed -> Thu');
         $this->assertSame('2026-11-10', $this->next('ZONE1', '2026-11-07 10:00'), 'Saturday is past the Monday cutoff (Friday 1 pm) -> Tuesday');
     }
 

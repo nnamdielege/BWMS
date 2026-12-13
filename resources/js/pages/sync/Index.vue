@@ -28,14 +28,52 @@ type Listing = {
 type Suggestion = { id: number; sku: string; name: string; units: { id: number; name: string; base_qty: number; sellable: boolean }[] };
 
 type Props = {
-    switches: { push_enabled: boolean; ingest_enabled: boolean; webhook_configured: boolean; api_key_set: boolean; signature_mode: string; variant_fields: string[]; variant_confirmed: boolean; mail_problem: string | null };
-    health: { last_push_ok: string | null; last_order_ok: string | null; failures_24h: number; queue_depth: number; listings: number; listings_enabled: number };
+    switches: {
+        push_enabled: boolean;
+        ingest_enabled: boolean;
+        webhook_configured: boolean;
+        api_key_set: boolean;
+        signature_mode: string;
+        variant_fields: string[];
+        variant_confirmed: boolean;
+        mail_problem: string | null;
+    };
+    health: {
+        last_push_ok: string | null;
+        last_order_ok: string | null;
+        failures_24h: number;
+        queue_depth: number;
+        listings: number;
+        listings_enabled: number;
+    };
     failures: Listing[];
     mismatches: Listing[];
     untracked: Listing[];
-    inbox: { id: number; event: string; external_id: string | null; status: string; signature_status: string | null; attempts: number; error: string | null; created_at: string }[];
+    inbox: {
+        id: number;
+        event: string;
+        external_id: string | null;
+        status: string;
+        signature_status: string | null;
+        attempts: number;
+        error: string | null;
+        created_at: string;
+        dismissed_at: string | null;
+        dismissed_by: string | null;
+        dismiss_reason: string | null;
+        dismissable: boolean;
+    }[];
     inboxCounts: Record<string, number>;
-    unmappedVariants: { id: number; channel: string; external_variant_id: string; external_sku: string | null; name: string | null; occurrences: number; last_seen_at: string; suggestion: Suggestion | null }[];
+    unmappedVariants: {
+        id: number;
+        channel: string;
+        external_variant_id: string;
+        external_sku: string | null;
+        name: string | null;
+        occurrences: number;
+        last_seen_at: string;
+        suggestion: Suggestion | null;
+    }[];
     unmappedProducts: { total: number; rows: { id: number; sku: string; name: string }[] };
     listings: { data: Listing[]; links: { url: string | null; label: string; active: boolean }[] };
     portal: {
@@ -110,7 +148,8 @@ const enableAll = (channel: 'ordermentum' | 'portal') => {
 const toggle = (l: Listing) => {
     const message = l.sync_enabled
         ? `Stop pushing stock for ${sku(l)}?\n\nAffects 1 listing. Ordermentum keeps the last figure sent (${l.last_pushed_qty ?? 'none'}) and can oversell until sync is switched back on.`
-        : `Start pushing stock for ${sku(l)} to Ordermentum?\n\nAffects 1 listing. Its current available figure is sent now.` + offNote(props.switches.push_enabled, 'Stock push');
+        : `Start pushing stock for ${sku(l)} to Ordermentum?\n\nAffects 1 listing. Its current available figure is sent now.` +
+          offNote(props.switches.push_enabled, 'Stock push');
     if (confirm(message)) router.put(route('sync.listings.update', l.id), { sync_enabled: !l.sync_enabled }, { preserveScroll: true });
 };
 const replay = (i: Props['inbox'][number]) =>
@@ -118,6 +157,16 @@ const replay = (i: Props['inbox'][number]) =>
         `Process Ordermentum event #${i.id}${i.external_id ? ` (order ${i.external_id})` : ''} again?\n\nAffects 1 event. The order is fetched from Ordermentum and created or updated here, with its reserved stock.` +
             (props.switches.ingest_enabled ? '' : '\n\nOrder ingestion is switched off on the server, so it is stored as held again.'),
     ) && router.post(route('sync.inbox.replay', i.id), {}, { preserveScroll: true });
+// Dismiss: inbox only. Never creates the order or moves stock; mapping its products later won't bring it back.
+const dismiss = (i: Props['inbox'][number]) => {
+    const reason = prompt(
+        `Dismiss Ordermentum order ${i.external_id}?\n\nIt will not be created here, no stock is reserved, and mapping its products later won't bring it back. ` +
+            `All its parked events are dismissed. It comes back only if the order changes in Ordermentum.\n\nReason:`,
+    );
+    if (reason === null) return;
+    if (!reason.trim()) return alert('A reason is needed to dismiss an order.');
+    router.post(route('sync.inbox.dismiss', i.id), { reason: reason.trim() }, { preserveScroll: true });
+};
 
 // Mapping an unmapped Ordermentum variant to a product + pack.
 const mapping = ref<number | null>(null);
@@ -150,32 +199,47 @@ const submitMap = () => {
 
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-4">
-            <p v-if="switches.mail_problem" class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-semibold text-red-800 dark:bg-red-950 dark:text-red-200" role="alert">
+            <p
+                v-if="switches.mail_problem"
+                class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-semibold text-red-800 dark:bg-red-950 dark:text-red-200"
+                role="alert"
+            >
                 {{ switches.mail_problem }}
             </p>
             <section class="grid gap-3 md:grid-cols-4">
                 <div class="rounded-lg border p-3">
                     <div class="text-sm text-muted-foreground">Stock push</div>
-                    <div class="font-semibold" :class="switches.push_enabled ? 'text-green-700' : 'text-amber-700'">{{ switches.push_enabled ? 'On' : 'Off' }}</div>
+                    <div class="font-semibold" :class="switches.push_enabled ? 'text-green-700' : 'text-amber-700'">
+                        {{ switches.push_enabled ? 'On' : 'Off' }}
+                    </div>
                     <div class="text-xs text-muted-foreground">Last success: {{ when(health.last_push_ok) }}</div>
                 </div>
                 <div class="rounded-lg border p-3">
                     <div class="text-sm text-muted-foreground">Order ingestion</div>
-                    <div class="font-semibold" :class="switches.ingest_enabled ? 'text-green-700' : 'text-amber-700'">{{ switches.ingest_enabled ? 'On' : 'Off' }}</div>
+                    <div class="font-semibold" :class="switches.ingest_enabled ? 'text-green-700' : 'text-amber-700'">
+                        {{ switches.ingest_enabled ? 'On' : 'Off' }}
+                    </div>
                     <div class="text-xs text-muted-foreground">Last order applied: {{ when(health.last_order_ok) }}</div>
                     <div v-if="!switches.webhook_configured" class="text-xs text-amber-700">Webhook token not set</div>
                 </div>
                 <div class="rounded-lg border p-3">
                     <div class="text-sm text-muted-foreground">Failures (24h) / queue</div>
-                    <div class="font-semibold tabular-nums" :class="{ 'text-red-700': health.failures_24h }">{{ health.failures_24h }} / {{ health.queue_depth }}</div>
-                    <div class="text-xs" :class="switches.api_key_set ? 'text-muted-foreground' : 'text-red-700'">API token: {{ switches.api_key_set ? 'set' : 'not set' }}</div>
+                    <div class="font-semibold tabular-nums" :class="{ 'text-red-700': health.failures_24h }">
+                        {{ health.failures_24h }} / {{ health.queue_depth }}
+                    </div>
+                    <div class="text-xs" :class="switches.api_key_set ? 'text-muted-foreground' : 'text-red-700'">
+                        API token: {{ switches.api_key_set ? 'set' : 'not set' }}
+                    </div>
                     <div class="text-xs text-muted-foreground">Webhook signatures: {{ switches.signature_mode }}</div>
                 </div>
                 <div class="rounded-lg border p-3">
                     <div class="text-sm text-muted-foreground">Listings enabled</div>
                     <div class="font-semibold tabular-nums">{{ health.listings_enabled }} / {{ health.listings }}</div>
-                    <div class="text-xs text-muted-foreground" :title="switches.variant_fields.join(', ')">Variant field: {{ switches.variant_fields[0] ?? '—' }}
-                        <span :class="{ 'text-amber-700': !switches.variant_confirmed }">({{ switches.variant_confirmed ? 'confirmed' : 'unconfirmed' }})</span>
+                    <div class="text-xs text-muted-foreground" :title="switches.variant_fields.join(', ')">
+                        Variant field: {{ switches.variant_fields[0] ?? '—' }}
+                        <span :class="{ 'text-amber-700': !switches.variant_confirmed }"
+                            >({{ switches.variant_confirmed ? 'confirmed' : 'unconfirmed' }})</span
+                        >
                     </div>
                 </div>
             </section>
@@ -199,7 +263,15 @@ const submitMap = () => {
             <section v-if="mismatches.length" class="rounded-lg border border-amber-300 p-4">
                 <h2 class="mb-2 font-semibold text-amber-800">Reconciliation mismatches (Ordermentum vs last push)</h2>
                 <table class="w-full text-left text-sm">
-                    <thead class="text-muted-foreground"><tr><th>SKU</th><th class="text-right">Ordermentum</th><th class="text-right">BWMS pushed</th><th>Checked</th><th></th></tr></thead>
+                    <thead class="text-muted-foreground">
+                        <tr>
+                            <th>SKU</th>
+                            <th class="text-right">Ordermentum</th>
+                            <th class="text-right">BWMS pushed</th>
+                            <th>Checked</th>
+                            <th></th>
+                        </tr>
+                    </thead>
                     <tbody>
                         <tr v-for="l in mismatches" :key="l.id" class="border-t">
                             <td class="py-1 font-mono">{{ l.product?.sku }}</td>
@@ -229,11 +301,19 @@ const submitMap = () => {
             <section v-if="substitutions.length" class="rounded-lg border border-amber-300 p-4">
                 <h2 class="mb-1 font-semibold text-amber-800">Substitutions to update in Ordermentum ({{ substitutions.length }})</h2>
                 <p class="mb-2 text-sm text-muted-foreground">
-                    BWMS can't change an Ordermentum order. Make each change there by hand, then tick it off. Ordermentum re-sending the order won't undo the substitution in BWMS.
+                    BWMS can't change an Ordermentum order. Make each change there by hand, then tick it off. Ordermentum re-sending the order won't
+                    undo the substitution in BWMS.
                 </p>
                 <table class="w-full text-left text-sm">
                     <thead class="border-b text-muted-foreground">
-                        <tr><th class="py-1">Order</th><th>Original</th><th>Substitute</th><th>Qty</th><th class="text-right">Price difference</th><th></th></tr>
+                        <tr>
+                            <th class="py-1">Order</th>
+                            <th>Original</th>
+                            <th>Substitute</th>
+                            <th>Qty</th>
+                            <th class="text-right">Price difference</th>
+                            <th></th>
+                        </tr>
                     </thead>
                     <tbody>
                         <tr v-for="s in substitutions" :key="s.id" class="border-b align-top">
@@ -241,12 +321,19 @@ const submitMap = () => {
                                 <Link :href="route('orders.show', s.order.id)" class="font-mono underline">{{ s.order.number }}</Link>
                                 <div class="text-xs text-muted-foreground">{{ s.order.external_ref }}</div>
                             </td>
-                            <td><span class="font-mono">{{ s.original.sku }}</span> {{ s.original.name }}<div class="text-xs text-muted-foreground">{{ s.replaced_qty }}</div></td>
-                            <td><span class="font-mono">{{ s.substitute.sku }}</span> {{ s.substitute.name }}</td>
+                            <td>
+                                <span class="font-mono">{{ s.original.sku }}</span> {{ s.original.name }}
+                                <div class="text-xs text-muted-foreground">{{ s.replaced_qty }}</div>
+                            </td>
+                            <td>
+                                <span class="font-mono">{{ s.substitute.sku }}</span> {{ s.substitute.name }}
+                            </td>
                             <td>{{ s.qty }}</td>
                             <td class="text-right tabular-nums">{{ signed(s.price_difference) }}</td>
                             <td class="text-right">
-                                <span v-if="s.undone" class="mr-2 rounded bg-red-100 px-1.5 text-xs text-red-800">Undone in BWMS: put the original back</span>
+                                <span v-if="s.undone" class="mr-2 rounded bg-red-100 px-1.5 text-xs text-red-800"
+                                    >Undone in BWMS: put the original back</span
+                                >
                                 <label v-if="canManage" class="inline-flex items-center gap-1 whitespace-nowrap">
                                     <input type="checkbox" @change="markSubDone(s.id)" /> Marked done in Ordermentum
                                 </label>
@@ -258,7 +345,10 @@ const submitMap = () => {
 
             <section v-if="unmappedVariants.length" class="rounded-lg border border-amber-300 p-4">
                 <h2 class="mb-2 font-semibold text-amber-800">Channel items needing mapping</h2>
-                <p class="mb-2 text-sm text-muted-foreground">Ordermentum orders containing these are held and replay once mapped. Portal calls with them are refused (422) until mapped; the portal retries.</p>
+                <p class="mb-2 text-sm text-muted-foreground">
+                    Ordermentum orders containing these are held and replay once mapped. Portal calls with them are refused (422) until mapped; the
+                    portal retries.
+                </p>
                 <div v-for="v in unmappedVariants" :key="v.id" class="border-t py-2 text-sm">
                     <div class="flex items-center justify-between gap-2">
                         <div>
@@ -267,7 +357,9 @@ const submitMap = () => {
                             <span v-if="v.external_sku" class="ml-2 font-mono text-muted-foreground">{{ v.external_sku }}</span>
                             <span v-if="v.name" class="ml-2">{{ v.name }}</span>
                             <span class="ml-2 text-muted-foreground">seen {{ v.occurrences }}×</span>
-                            <span v-if="v.suggestion" class="ml-2 rounded bg-green-100 px-1.5 text-xs text-green-800">suggest {{ v.suggestion.sku }}</span>
+                            <span v-if="v.suggestion" class="ml-2 rounded bg-green-100 px-1.5 text-xs text-green-800"
+                                >suggest {{ v.suggestion.sku }}</span
+                            >
                         </div>
                         <Button v-if="canManage && mapping !== v.id" size="sm" variant="outline" @click="startMap(v)">Map</Button>
                     </div>
@@ -275,7 +367,9 @@ const submitMap = () => {
                         <div class="w-72"><ProductPicker placeholder="Find product…" @pick="pick" /></div>
                         <span v-if="picked" class="font-mono">{{ picked.sku }}</span>
                         <select v-if="picked" v-model="mapForm.product_unit_id" class="h-9 rounded-md border bg-background px-2">
-                            <option v-for="u in picked.units.filter((u) => u.sellable)" :key="u.id" :value="u.id">{{ u.name }} ({{ u.base_qty }})</option>
+                            <option v-for="u in picked.units.filter((u) => u.sellable)" :key="u.id" :value="u.id">
+                                {{ u.name }} ({{ u.base_qty }})
+                            </option>
                         </select>
                         <label class="flex items-center gap-1"><input type="checkbox" v-model="mapForm.sync_enabled" /> push stock</label>
                         <Button type="submit" size="sm" :disabled="!mapForm.product_unit_id || mapForm.processing">Confirm</Button>
@@ -289,12 +383,30 @@ const submitMap = () => {
                 <div class="mb-2 flex flex-wrap items-center gap-2">
                     <h2 class="mr-auto font-semibold">Inbound events</h2>
                     <Button size="sm" :variant="!filters.status ? 'default' : 'ghost'" @click="filterInbox(undefined)">All</Button>
-                    <Button v-for="(n, s) in inboxCounts" :key="s" size="sm" :variant="filters.status === s ? 'default' : 'ghost'" @click="filterInbox(String(s))">
+                    <Button
+                        v-for="(n, s) in inboxCounts"
+                        :key="s"
+                        size="sm"
+                        :variant="filters.status === s ? 'default' : 'ghost'"
+                        @click="filterInbox(String(s))"
+                    >
                         {{ s }} ({{ n }})
                     </Button>
                 </div>
                 <table class="w-full text-left text-sm">
-                    <thead class="text-muted-foreground"><tr><th class="py-1">#</th><th>Event</th><th>Order</th><th>Status</th><th>Signature</th><th>Tries</th><th>Error</th><th>Received</th><th></th></tr></thead>
+                    <thead class="text-muted-foreground">
+                        <tr>
+                            <th class="py-1">#</th>
+                            <th>Event</th>
+                            <th>Order</th>
+                            <th>Status</th>
+                            <th>Signature</th>
+                            <th>Tries</th>
+                            <th>Error</th>
+                            <th>Received</th>
+                            <th></th>
+                        </tr>
+                    </thead>
                     <tbody>
                         <tr v-for="i in inbox" :key="i.id" class="border-t align-top">
                             <td class="py-1 tabular-nums">{{ i.id }}</td>
@@ -303,13 +415,27 @@ const submitMap = () => {
                             <td>{{ i.status }}</td>
                             <td class="text-xs" :class="{ 'text-red-700': i.signature_status === 'invalid' }">{{ i.signature_status ?? '' }}</td>
                             <td class="tabular-nums">{{ i.attempts }}</td>
-                            <td class="max-w-md text-xs text-red-700">{{ i.error }}</td>
+                            <td class="max-w-md text-xs">
+                                <span v-if="i.dismissed_at" class="text-muted-foreground">
+                                    Dismissed by {{ i.dismissed_by ?? 'a former user' }}, {{ when(i.dismissed_at) }}: {{ i.dismiss_reason }}
+                                </span>
+                                <span v-else :class="i.status === 'dismissed' ? 'text-muted-foreground' : 'text-red-700'">{{ i.error }}</span>
+                            </td>
                             <td class="whitespace-nowrap">{{ when(i.created_at) }}</td>
-                            <td class="text-right">
-                                <Button v-if="canManage && i.external_id && i.status !== 'ignored'" size="sm" variant="ghost" @click="replay(i)">Replay</Button>
+                            <td class="whitespace-nowrap text-right">
+                                <Button
+                                    v-if="canManage && i.external_id && !['ignored', 'dismissed'].includes(i.status)"
+                                    size="sm"
+                                    variant="ghost"
+                                    @click="replay(i)"
+                                    >Replay</Button
+                                >
+                                <Button v-if="canManage && i.dismissable" size="sm" variant="ghost" @click="dismiss(i)">Dismiss</Button>
                             </td>
                         </tr>
-                        <tr v-if="!inbox.length"><td colspan="9" class="py-2 text-muted-foreground">Nothing received yet.</td></tr>
+                        <tr v-if="!inbox.length">
+                            <td colspan="9" class="py-2 text-muted-foreground">Nothing received yet.</td>
+                        </tr>
                     </tbody>
                 </table>
             </section>
@@ -318,11 +444,26 @@ const submitMap = () => {
                 <div class="mb-2 flex flex-wrap items-center gap-2">
                     <h2 class="mr-auto font-semibold">Listings</h2>
                     <form class="flex gap-2" @submit.prevent="search"><Input v-model="q" placeholder="SKU, name or variant" class="h-8 w-56" /></form>
-                    <Button v-if="canManage && health.listings_enabled < health.listings" size="sm" variant="outline" @click="enableAll('ordermentum')">Enable all</Button>
+                    <Button
+                        v-if="canManage && health.listings_enabled < health.listings"
+                        size="sm"
+                        variant="outline"
+                        @click="enableAll('ordermentum')"
+                        >Enable all</Button
+                    >
                 </div>
                 <table class="w-full text-left text-sm">
                     <thead class="text-muted-foreground">
-                        <tr><th class="py-1">SKU</th><th>Pack</th><th>Variant</th><th>Sync</th><th class="text-right">Last pushed</th><th>When</th><th>Status</th><th></th></tr>
+                        <tr>
+                            <th class="py-1">SKU</th>
+                            <th>Pack</th>
+                            <th>Variant</th>
+                            <th>Sync</th>
+                            <th class="text-right">Last pushed</th>
+                            <th>When</th>
+                            <th>Status</th>
+                            <th></th>
+                        </tr>
                     </thead>
                     <tbody>
                         <tr v-for="l in listings.data" :key="l.id" class="border-t">
@@ -330,7 +471,13 @@ const submitMap = () => {
                             <td>{{ l.unit?.name }}</td>
                             <td class="font-mono text-xs">{{ l.external_variant_id }}</td>
                             <td>
-                                <button v-if="canManage" type="button" class="rounded px-1.5 text-xs" :class="l.sync_enabled ? 'bg-green-100 text-green-800' : 'bg-muted'" @click="toggle(l)">
+                                <button
+                                    v-if="canManage"
+                                    type="button"
+                                    class="rounded px-1.5 text-xs"
+                                    :class="l.sync_enabled ? 'bg-green-100 text-green-800' : 'bg-muted'"
+                                    @click="toggle(l)"
+                                >
                                     {{ l.sync_enabled ? 'on' : 'off' }}
                                 </button>
                                 <span v-else>{{ l.sync_enabled ? 'on' : 'off' }}</span>
@@ -339,9 +486,13 @@ const submitMap = () => {
                             <td class="whitespace-nowrap">{{ when(l.last_pushed_at) }}</td>
                             <td :class="{ 'text-red-700': l.last_error }" :title="l.last_error ?? ''">
                                 {{ l.pending ? 'pending' : l.last_error ? 'error' : (l.last_response_code ?? '') }}
-                                <span v-if="l.remote_status === 'untracked'" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900">untracked</span>
+                                <span v-if="l.remote_status === 'untracked'" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-900"
+                                    >untracked</span
+                                >
                             </td>
-                            <td class="text-right"><Button v-if="canManage && l.sync_enabled" size="sm" variant="ghost" @click="pushOne(l)">Push</Button></td>
+                            <td class="text-right">
+                                <Button v-if="canManage && l.sync_enabled" size="sm" variant="ghost" @click="pushOne(l)">Push</Button>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -351,22 +502,22 @@ const submitMap = () => {
             <section class="rounded-lg border p-4">
                 <div class="mb-2 flex flex-wrap items-center gap-2">
                     <h2 class="mr-auto font-semibold">Portal (shop.localselection.com.au)</h2>
-                    <Button
-                        v-if="canManage && portal.listings_enabled < portal.listings"
-                        size="sm"
-                        variant="outline"
-                        @click="enableAll('portal')"
+                    <Button v-if="canManage && portal.listings_enabled < portal.listings" size="sm" variant="outline" @click="enableAll('portal')"
                         >Enable all portal listings</Button
                     >
                 </div>
                 <div class="grid gap-2 text-sm md:grid-cols-4">
                     <div>
-                        API in: <strong :class="portal.api_enabled ? 'text-green-700' : 'text-amber-700'">{{ portal.api_enabled ? 'on' : 'off' }}</strong>
-                        ({{ portal.inbound_keys }} key(s))
+                        API in:
+                        <strong :class="portal.api_enabled ? 'text-green-700' : 'text-amber-700'">{{ portal.api_enabled ? 'on' : 'off' }}</strong> ({{
+                            portal.inbound_keys
+                        }}
+                        key(s))
                     </div>
                     <div>
-                        Stock push: <strong :class="portal.push_enabled ? 'text-green-700' : 'text-amber-700'">{{ portal.push_enabled ? 'on' : 'off' }}</strong>,
-                        last OK {{ when(portal.last_push_ok) }}
+                        Stock push:
+                        <strong :class="portal.push_enabled ? 'text-green-700' : 'text-amber-700'">{{ portal.push_enabled ? 'on' : 'off' }}</strong
+                        >, last OK {{ when(portal.last_push_ok) }}
                     </div>
                     <div>
                         Dispatch events: <strong>{{ portal.events_enabled ? 'on' : 'off' }}</strong>
@@ -383,8 +534,8 @@ const submitMap = () => {
                 <div v-if="portal.refused.length" class="mt-3 text-sm">
                     <h3 class="font-semibold text-red-700">Refused or invalid portal calls</h3>
                     <p class="text-muted-foreground">
-                        A refused reservation may be for an order the portal already accepted while BWMS was unreachable: decide short-ship, substitute or contact
-                        the café (B4.3).
+                        A refused reservation may be for an order the portal already accepted while BWMS was unreachable: decide short-ship,
+                        substitute or contact the café (B4.3).
                     </p>
                     <table class="mt-1 w-full text-left">
                         <tbody>
@@ -403,7 +554,9 @@ const submitMap = () => {
             <section v-if="unmappedProducts.total" class="rounded-lg border p-4">
                 <h2 class="mb-2 font-semibold">Active products not on Ordermentum ({{ unmappedProducts.total }})</h2>
                 <ul class="columns-2 text-sm md:columns-3">
-                    <li v-for="p in unmappedProducts.rows" :key="p.id"><span class="font-mono">{{ p.sku }}</span> {{ p.name }}</li>
+                    <li v-for="p in unmappedProducts.rows" :key="p.id">
+                        <span class="font-mono">{{ p.sku }}</span> {{ p.name }}
+                    </li>
                 </ul>
             </section>
         </div>

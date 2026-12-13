@@ -7,19 +7,20 @@ Guided picking and packing for the warehouse, on cheap **Android handhelds with 
 - **A run = a delivery date + a delivery area** (from one site).
 - **Areas and weekdays** (seeded, then edited in **Settings → Delivery areas**):
 
-| Area | Weekday | Next-day |
+| Area | Weekday | Next-day weekdays |
 |---|---|---|
-| North of Brisbane | Mon | |
-| Zone 1 · Peninsula | Mon | ✓ any weekday |
-| Zone 2 · Moreton Bay inner | Mon | ✓ |
-| Zone 3 · Moreton Bay outer | Mon | ✓ |
+| North of Brisbane | Mon | Mon–Fri |
+| Zone 1 · Peninsula | Mon | Mon–Fri |
+| Zone 2 · Moreton Bay inner | Mon | Mon–Fri |
+| Zone 3 · Moreton Bay outer | Mon | Mon–Fri |
 | Gold Coast | Tue | |
 | Sunshine Coast | Wed | |
 | Ipswich & western suburbs | Thu | |
-| CBD, Valley, West End, south, Redlands, Wynnum, Carindale | Fri | |
+| CBD, Valley, West End, south, Redlands, Wynnum, Carindale | Fri | Mon, Tue, Thu, Fri (never Wed) |
 
 - **The postcode lists are a starter set.** Review them in Settings → Delivery areas, one entry per line: `4019` (the whole postcode) or `4019 Clontarf` (one suburb, for postcodes split across areas). A suburb entry beats a whole-postcode entry.
 - **Cutoff:** 1:00 pm (`BWMS_DELIVERY_CUTOFF`) on the **business day before** delivery. Business days are Mon–Fri. Public holidays aren't modelled yet.
+- **Next-day weekdays** (`next_day_weekdays`) are the days an area also takes next-day orders, matching the portal (`config/delivery.php`): Brisbane CBD Mon, Tue, Thu, Fri (Wednesday is the Sunshine Coast run), north to Caboolture Mon–Fri. The portal decides who gets next-day (e.g. cafés open until 2:00 pm). BWMS only accepts the dates: one rule, `DeliveryArea::acceptsDeliveryOn()` (run day or next-day weekday, never a weekend), decides "Not a delivery day" for portal and Ordermentum orders alike. The portal may send `delivery_type` and `delivery_cutoff_at`; BWMS stores them and shows a **Next-day** badge (also shown when the date is a next-day weekday rather than the run day).
 - **Every order has one `delivery_date`:**
   1. **From its source:** Ordermentum `deliveryDate` (`ORDERMENTUM_DELIVERY_DATE_FIELDS`), the portal's `requested_delivery_date`, or the date on the manual order form, which is required and defaults to the customer's next delivery day. A timestamp takes its Brisbane date.
   2. **Fallback:** no date, or one that can't be read, takes the **next eligible run after the cutoff** and flags the order "No delivery date from <source>".

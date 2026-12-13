@@ -345,6 +345,9 @@ class ProductImportPlanner
 
         $this->mappings($row, $actions, $product, $target, $addPack, $pack, $toMap, $conflicts);
         foreach ($actions['repoint'] as $repoint) {
+            if ($target && ! $target->sellable) {
+                $conflicts[] = "{$product->sku} ({$target->name}) isn't a sellable pack, so the ".self::CHANNELS[$repoint['channel']].' listing can\'t be moved to it.';
+            }
             if ($target && ChannelListing::where('channel', $repoint['channel'])->where('product_id', $product->id)->where('product_unit_id', $target->id)->where('id', '!=', $repoint['listing_id'])->exists()) {
                 $conflicts[] = "{$product->sku} ({$target->name}) is already mapped to another ".self::CHANNELS[$repoint['channel']].' item.';
             }

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AllocationReceipt;
 use App\Models\CountTask;
 use App\Models\Giveaway;
+use App\Models\IntegrationInbox;
 use App\Models\Location;
 use App\Models\Order;
 use App\Models\PurchaseOrder;
@@ -106,6 +107,8 @@ class DashboardController extends Controller
         if ($user->can('sync.view')) {
             // Same source as the Sync screen's "Failures (24h)", both channels.
             $widgets['sync_failures_24h'] = SyncAttempt::where('success', false)->where('created_at', '>', now()->subDay())->count();
+            // Ordermentum orders waiting on a person, by status (an API call that worked can still leave an order parked).
+            $widgets['ordermentum_parked'] = IntegrationInbox::parkedOrderCounts();
         }
 
         return Inertia::render('Dashboard', ['widgets' => $widgets]);

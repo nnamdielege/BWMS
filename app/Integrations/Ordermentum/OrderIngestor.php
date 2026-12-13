@@ -15,6 +15,7 @@ use App\Services\Orders\OrderService;
 use App\Services\Stock\Exceptions\InvalidMovement;
 use App\Support\Audit;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * Ordermentum order -> BWMS order (spec B3.2 inbound). The webhook is only a
@@ -29,11 +30,19 @@ use Illuminate\Support\Carbon;
  */
 class OrderIngestor
 {
+    public const NEEDS_MAPPING = IntegrationInbox::STATUS_NEEDS_MAPPING;
+
+    public const NEEDS_ATTENTION = IntegrationInbox::STATUS_NEEDS_ATTENTION;
+
+    /** assess(): create or update the order. */
+    public const APPLY = 'apply';
+
     public function __construct(
         private OrdermentumClient $client,
         private OrdermentumOrderMapper $mapper,
         private OrderService $orders,
         private LocalOrderFixtures $fixtures,
+        private OrdermentumAlerts $alerts,
     ) {}
 
     /**
@@ -45,37 +54,50 @@ class OrderIngestor
     public function ingest(string $orderId, ?IntegrationInbox $inbox = null): string
     {
         $inbox?->increment('attempts');
-        $order = $this->fetch($orderId);
+        $previous = $inbox?->status;
+        $order = $this->fetchOrder($orderId);
         if ($order === null) {
             return $this->finish($inbox, IntegrationInbox::STATUS_FAILED, "Order {$orderId} not found in Ordermentum (404).");
         }
 
-        // Before mapping, so an old order never waits as needs_mapping and comes back on a replay.
-        if (($historical = $this->historical($order)) !== null) {
-            return $this->finish($inbox, IntegrationInbox::STATUS_IGNORED_HISTORICAL, $historical);
+        // The version this event saw, so a later dismissal knows what it dismissed.
+        $version = $this->mapper->updatedVersion($order);
+        if ($inbox && $version !== null) {
+            $inbox->forceFill(['meta' => ['version' => $version] + ($inbox->meta ?? [])])->save();
         }
 
-        try {
-            $mapped = $this->mapper->map($order);
-        } catch (UnmappableOrder $e) {
-            return $this->finish($inbox, IntegrationInbox::STATUS_FAILED, $e->getMessage());
+        $plan = $this->assess($order);
+        $mapped = $plan['mapped'];
+        $number = $mapped['order_number'] ?? $this->mapper->numbers($order)['order_number'];
+
+        switch ($plan['outcome']) {
+            case self::NEEDS_MAPPING:
+                $firstSeen = array_values(array_filter($plan['unmapped'], fn (array $line) => $this->rememberUnmapped($line)));
+                // meta.variants: the order's mapped SKUs are not pushed while it waits (a push would hide its decrement).
+                $inbox?->forceFill(['meta' => ['variants' => $plan['variants']] + ($inbox->meta ?? [])])->save();
+                $status = $this->finish($inbox, IntegrationInbox::STATUS_NEEDS_MAPPING, $plan['message']);
+                if ($firstSeen !== []) {
+                    $this->alerts->unmappedProducts($firstSeen, $orderId, $number);
+                }
+
+                return $status;
+
+            case self::NEEDS_ATTENTION:
+                if ($plan['variants'] !== []) {
+                    // A pack problem: the order isn't in BWMS, so its SKUs are held from pushes like an unmapped one.
+                    $inbox?->forceFill(['meta' => ['variants' => $plan['variants']] + ($inbox->meta ?? [])])->save();
+                }
+
+                return $this->attention($inbox, $previous, $orderId, $number, $plan['message']);
+
+            case self::APPLY:
+                break;
+
+            default: // dismissed, ignored_historical, failed (unmappable), ignored (status-only change to a finished order)
+                return $this->finish($inbox, $plan['outcome'], $plan['message']);
         }
 
-        $listings = ChannelListing::where('channel', OrderChannel::Ordermentum->value)
-            ->whereIn('external_variant_id', array_column($mapped['lines'], 'variant_id'))->get()->keyBy('external_variant_id');
-        $unmapped = array_values(array_filter($mapped['lines'], fn ($l) => ! isset($listings[$l['variant_id']])));
-        if ($unmapped !== [] && ! $mapped['cancelled']) {
-            foreach ($unmapped as $line) {
-                $this->rememberUnmapped($line);
-            }
-
-            // meta.variants: the order's mapped SKUs are not pushed while it waits (a push would hide its decrement).
-            $inbox?->forceFill(['meta' => ['variants' => array_values(array_unique(array_column($mapped['lines'], 'variant_id')))]])->save();
-
-            return $this->finish($inbox, IntegrationInbox::STATUS_NEEDS_MAPPING,
-                'Unmapped variant(s): '.implode(', ', array_unique(array_column($unmapped, 'variant_id'))).'. Map them on the sync screen, then replay.');
-        }
-
+        $listings = $plan['listings'];
         $data = new ChannelOrderData(
             channel: OrderChannel::Ordermentum,
             externalRef: $mapped['external_ref'],
@@ -94,12 +116,15 @@ class OrderIngestor
             delivery: $mapped['delivery'],
         );
 
-        $existing = Order::where('channel', OrderChannel::Ordermentum)->where('external_ref', $mapped['external_ref'])->first();
+        $existing = $plan['existing'];
         try {
             $order = $this->orders->upsertFromChannel($data);
         } catch (InvalidMovement $e) {
-            // e.g. a cancellation for an order we never saw, or a change to a dispatched order
-            return $this->finish($inbox, IntegrationInbox::STATUS_IGNORED, $e->getMessage());
+            // A cancellation BWMS can't apply (an order it never saw, or one already finished) changes
+            // nothing to fill. Anything else is a change BWMS refused: never dropped silently.
+            return $mapped['cancelled']
+                ? $this->finish($inbox, IntegrationInbox::STATUS_IGNORED, $e->getMessage())
+                : $this->attention($inbox, $previous, $orderId, $number, 'Not applied: '.$e->getMessage());
         }
 
         // Confirmed by Ordermentum (2026-10-27): an edit adjusts Ordermentum's own stock, a
@@ -117,6 +142,137 @@ class OrderIngestor
         self::rememberNumbers($order, $mapped);
 
         return $this->finish($inbox, IntegrationInbox::STATUS_PROCESSED, null);
+    }
+
+    /**
+     * What ingest() would do with a fetched order, deciding everything up front. Reads only:
+     * no order, inbox, listing, unmapped-variant or stock write, so the replay command's
+     * --dry-run and channels:ordermentum-check-changes can use it as is.
+     *
+     * Outcomes: dismissed | ignored_historical | failed (unmappable) | needs_mapping |
+     * needs_attention (a pack that isn't sellable, or lines changed on a finished order) |
+     * ignored (a finished order whose lines didn't change) | apply (create or update).
+     *
+     * @param  array<string, mixed>  $order  the order as Ordermentum returns it
+     * @return array{outcome: string, message: ?string, mapped: ?array, listings: Collection, existing: ?Order,
+     *               unmapped: list<array>, variants: list<string>, changes: list<string>}
+     */
+    public function assess(array $order): array
+    {
+        $orderId = (string) ($order['id'] ?? '');
+        $plan = ['outcome' => self::APPLY, 'message' => null, 'mapped' => null, 'listings' => collect(), 'existing' => null, 'unmapped' => [], 'variants' => [], 'changes' => []];
+        $result = fn (string $outcome, ?string $message, array $more = []) => array_merge($plan, $more, ['outcome' => $outcome, 'message' => $message]);
+
+        // Before anything else: a dismissed order is never created, from any path (webhook,
+        // poll, replay, a mapping being saved), until Ordermentum changes it.
+        if (($dismissed = $this->dismissal($orderId, $this->mapper->updatedVersion($order))) !== null) {
+            return $result(IntegrationInbox::STATUS_DISMISSED, $dismissed);
+        }
+        // Before mapping, so an old order never waits as needs_mapping and comes back on a replay.
+        if (($historical = $this->historical($order)) !== null) {
+            return $result(IntegrationInbox::STATUS_IGNORED_HISTORICAL, $historical);
+        }
+
+        try {
+            $mapped = $this->mapper->map($order);
+        } catch (UnmappableOrder $e) {
+            return $result(IntegrationInbox::STATUS_FAILED, $e->getMessage());
+        }
+        $variants = array_values(array_unique(array_column($mapped['lines'], 'variant_id')));
+        $listings = ChannelListing::where('channel', OrderChannel::Ordermentum->value)->whereIn('external_variant_id', $variants)
+            ->with('unit:id,product_id,name,base_qty,sellable', 'product:id,sku,name')->get()->keyBy('external_variant_id');
+        $existing = Order::where('channel', OrderChannel::Ordermentum)->where('external_ref', $mapped['external_ref'])->first();
+        $plan = array_merge($plan, ['mapped' => $mapped, 'listings' => $listings, 'existing' => $existing]);
+
+        $unmapped = array_values(array_filter($mapped['lines'], fn ($l) => ! isset($listings[$l['variant_id']])));
+        if ($unmapped !== [] && ! $mapped['cancelled']) {
+            return $result(self::NEEDS_MAPPING,
+                'Unmapped variant(s): '.implode(', ', array_unique(array_column($unmapped, 'variant_id'))).'. Map them on the sync screen, then replay.',
+                ['unmapped' => $unmapped, 'variants' => $variants]);
+        }
+
+        // A mapped pack that isn't sellable would make the whole order fail to save: park it, loudly.
+        $unsellable = $mapped['cancelled'] ? collect() : $listings->filter(fn (ChannelListing $l) => ! $l->unit?->sellable);
+        if ($unsellable->isNotEmpty()) {
+            return $result(self::NEEDS_ATTENTION,
+                'Pack not sellable: '.$unsellable->map(fn (ChannelListing $l) => "{$l->product?->sku} \"{$l->unit?->name}\" (variant {$l->external_variant_id})")->implode(', ')
+                .'. Make the pack sellable, or point the listing at a sellable pack, then replay.',
+                ['variants' => $variants]);
+        }
+
+        // A newer version of an order BWMS has finished (dispatched or cancelled) can't be applied.
+        // If only its status or payment moved, that's expected; changed lines need a person.
+        if ($existing && ! $existing->status->isActive() && ! $mapped['cancelled'] && $mapped['version'] > (int) $existing->external_version) {
+            $changes = $this->lineChanges($existing, $mapped['lines'], $listings);
+            if ($changes === []) {
+                return $result(IntegrationInbox::STATUS_IGNORED, "{$existing->number} is {$existing->status->label()}; Ordermentum changed only its status or payment (no line changes).");
+            }
+
+            return $result(self::NEEDS_ATTENTION,
+                "{$existing->number} is {$existing->status->label()}, but Ordermentum changed its lines: ".implode('; ', $changes).'. Check with the customer; BWMS has not changed the order.',
+                ['changes' => $changes]);
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Line differences between what Ordermentum now has and what BWMS stored, in the customer's
+     * terms. Quantities compare in base units, so re-pointing a listing at another pack of the
+     * same size isn't a change. Prices aren't compared. BWMS's own substitute lines are left out.
+     *
+     * @param  list<array{line_ref: string, variant_id: string, quantity: int}>  $lines
+     * @return list<string>
+     */
+    public function lineChanges(Order $order, array $lines, Collection $listings): array
+    {
+        $stored = $order->lines()->whereNull('substitute_for_line_id')->with('product:id,sku', 'unit:id,name')->get()->keyBy(fn ($l) => (string) $l->line_ref);
+        $changes = [];
+        $seen = [];
+        foreach ($lines as $line) {
+            $listing = $listings[$line['variant_id']] ?? null;
+            $ref = (string) $line['line_ref'];
+            $seen[] = $ref;
+            $sku = $listing?->product?->sku ?? "variant {$line['variant_id']}";
+            $now = $line['quantity'].' '.($listing?->unit?->name ?? '?');
+            $old = $stored[$ref] ?? null;
+            if (! $old) {
+                if ($line['quantity'] > 0) {
+                    $changes[] = "{$sku}: added {$now}";
+                }
+
+                continue;
+            }
+            if (! $listing) {
+                $changes[] = "{$sku}: no longer mapped, can't compare";
+
+                continue;
+            }
+            $was = "{$old->qty} {$old->unit?->name}";
+            if ($old->product_id !== $listing->product_id) {
+                $changes[] = "{$old->product?->sku} {$was} replaced by {$sku} {$now}";
+            } elseif ($old->qty * $old->base_qty_per_unit !== $line['quantity'] * (int) $listing->unit?->base_qty) {
+                $changes[] = "{$sku}: {$was} → {$now}";
+            }
+        }
+        foreach ($stored as $ref => $old) {
+            if (! in_array((string) $ref, $seen, true) && $old->qty > 0) {
+                $changes[] = "{$old->product?->sku}: removed (was {$old->qty} {$old->unit?->name})";
+            }
+        }
+
+        return $changes;
+    }
+
+    /** Park for a person, and tell them, once per event (a replay that parks again doesn't repeat the email). */
+    private function attention(?IntegrationInbox $inbox, ?string $previous, string $orderId, ?string $number, string $message): string
+    {
+        $status = $this->finish($inbox, IntegrationInbox::STATUS_NEEDS_ATTENTION, $message);
+        if ($previous !== IntegrationInbox::STATUS_NEEDS_ATTENTION) {
+            $this->alerts->needsAttention($orderId, $number, $message);
+        }
+
+        return $status;
     }
 
     /**
@@ -176,17 +332,42 @@ class OrderIngestor
         return "Delivered {$delivery}, before ORDERMENTUM_INGEST_SINCE ({$since}); not created.";
     }
 
-    private function fetch(string $orderId): ?array
+    /**
+     * Why this order stays dismissed, or null. Only an order not in BWMS can be dismissed; it
+     * comes back only when Ordermentum's updatedAt is newer than the version it was dismissed
+     * at. If either version is unknown, no change can be shown, so the dismissal stands.
+     */
+    private function dismissal(string $orderId, ?int $version): ?string
+    {
+        if (Order::where('channel', OrderChannel::Ordermentum)->where('external_ref', $orderId)->exists()) {
+            return null;
+        }
+        $dismissed = IntegrationInbox::where('channel', OrderChannel::Ordermentum->value)->where('external_id', $orderId)
+            ->whereNotNull('dismissed_at')->orderByDesc('dismissed_at')->orderByDesc('id')->with('dismisser:id,name')->first();
+        if (! $dismissed || ($version !== null && $dismissed->dismissed_version !== null && $version > $dismissed->dismissed_version)) {
+            return null;
+        }
+
+        return sprintf('Dismissed by %s on %s: %s. Processed again only if the order changes in Ordermentum.',
+            $dismissed->dismisser?->name ?? 'a former user', $dismissed->dismissed_at->timezone(config('bwms.business_timezone'))->format('j M Y'), $dismissed->dismiss_reason);
+    }
+
+    /**
+     * The order as Ordermentum has it now, or null on 404. GET only.
+     *
+     * @param  bool  $record  false for read-only tools (--dry-run, check-changes): no sync_attempts row
+     */
+    public function fetchOrder(string $orderId, bool $record = true): ?array
     {
         if (($fixture = $this->fixtures->get($orderId)) !== null) {
             return $fixture; // local testing only (om:simulate-webhook)
         }
 
         $started = hrtime(true);
-        $log = fn (?int $status, ?string $error) => SyncAttempt::create([
+        $log = fn (?int $status, ?string $error) => $record ? SyncAttempt::create([
             'channel' => OrderChannel::Ordermentum->value, 'operation' => 'fetch_order', 'external_id' => $orderId,
             'response_code' => $status, 'duration_ms' => (int) ((hrtime(true) - $started) / 1_000_000), 'success' => $error === null, 'error' => $error,
-        ]);
+        ]) : null;
 
         try {
             $response = $this->client->get('/v1/orders/'.rawurlencode($orderId), ['includeLines' => 'true']);
@@ -210,10 +391,14 @@ class OrderIngestor
         return (array) $response->json();
     }
 
-    /** @param  array{variant_id: string, sku: ?string, name: ?string}  $line */
-    private function rememberUnmapped(array $line): void
+    /**
+     * @param  array{variant_id: string, sku: ?string, name: ?string}  $line
+     * @return bool whether this is its first sight (never seen, or seen again after it was mapped)
+     */
+    private function rememberUnmapped(array $line): bool
     {
         $row = ChannelUnmappedVariant::firstOrNew(['channel' => OrderChannel::Ordermentum->value, 'external_variant_id' => $line['variant_id']]);
+        $firstSight = ! $row->exists || $row->resolved_at !== null;
         $row->forceFill([
             'external_sku' => $line['sku'] ?? $row->external_sku,
             'name' => $line['name'] ?? $row->name,
@@ -222,6 +407,8 @@ class OrderIngestor
             'last_seen_at' => now(),
             'resolved_at' => null,
         ])->save();
+
+        return $firstSight;
     }
 
     /** Retailer -> customer, created on first sight so the order has someone to deliver to. */

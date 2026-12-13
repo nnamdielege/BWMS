@@ -116,6 +116,23 @@ class OrdermentumOrderMapper
         }
     }
 
+    /**
+     * updatedAt in milliseconds, or null when the order has none or it can't be read. Unlike
+     * version(), never "now": a dismissal is only lifted by a change we can actually see.
+     */
+    public function updatedVersion(array $order): ?int
+    {
+        $updated = $order['updatedAt'] ?? null;
+        if (! is_string($updated) || $updated === '') {
+            return null;
+        }
+        try {
+            return (int) Carbon::parse($updated)->getPreciseTimestamp(3);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     /** The date the café chose, in Brisbane. First configured field with a value wins; a value that can't be read is null. */
     public function deliveryDate(array $order): ?string
     {

@@ -13,7 +13,7 @@ use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
-/** Settings -> Delivery areas: weekdays, next-day flag and suburb/postcode lists. */
+/** Settings -> Delivery areas: run weekdays, next-day weekdays and suburb/postcode lists. */
 class DeliveryAreaController extends Controller
 {
     public function index(): Response
@@ -21,7 +21,7 @@ class DeliveryAreaController extends Controller
         return Inertia::render('admin/DeliveryAreas', [
             'areas' => DeliveryArea::with('places')->orderBy('sort_order')->orderBy('name')->get()->map(fn (DeliveryArea $a) => [
                 'id' => $a->id, 'code' => $a->code, 'name' => $a->name, 'weekdays' => array_map('intval', $a->weekdays ?? []),
-                'next_day_eligible' => $a->next_day_eligible, 'is_active' => $a->is_active,
+                'next_day_weekdays' => $a->nextDayWeekdays(), 'is_active' => $a->is_active,
                 // One line per place: "4019" (whole postcode) or "4019 Clontarf".
                 'places' => $a->places->map(fn ($p) => trim($p->postcode.' '.$p->suburb))->implode("\n"),
             ]),
@@ -60,12 +60,13 @@ class DeliveryAreaController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'weekdays' => ['array'],
             'weekdays.*' => ['integer', 'between:1,5'],
-            'next_day_eligible' => ['boolean'],
+            'next_day_weekdays' => ['array'],
+            'next_day_weekdays.*' => ['integer', 'between:1,5'],
             'is_active' => ['boolean'],
             'places' => ['nullable', 'string', 'max:20000'],
         ]);
-        if (($data['weekdays'] ?? []) === [] && empty($data['next_day_eligible'])) {
-            throw ValidationException::withMessages(['weekdays' => 'Choose at least one delivery weekday, or next-day delivery.']);
+        if (($data['weekdays'] ?? []) === [] && ($data['next_day_weekdays'] ?? []) === []) {
+            throw ValidationException::withMessages(['weekdays' => 'Choose at least one delivery weekday, or next-day weekdays.']);
         }
 
         $places = [];
@@ -86,6 +87,9 @@ class DeliveryAreaController extends Controller
             throw ValidationException::withMessages(['places' => trim("{$taken->postcode} {$taken->suburb}")." is already in {$taken->area->name}."]);
         }
         $data['weekdays'] = array_values(array_unique(array_map('intval', $data['weekdays'] ?? [])));
+        $nextDay = array_values(array_unique(array_map('intval', $data['next_day_weekdays'] ?? [])));
+        sort($nextDay);
+        $data['next_day_weekdays'] = $nextDay ?: null; // none stored as null
         $data['places'] = array_values($places);
 
         return $data;

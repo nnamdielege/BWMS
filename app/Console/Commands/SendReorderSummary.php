@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Mail\ReorderSummaryMail;
+use App\Models\IntegrationInbox;
 use App\Models\Setting;
 use App\Services\Purchasing\ReorderPlanner;
 use App\Services\Stock\ExpiringSoon;
@@ -59,6 +60,16 @@ class SendReorderSummary extends Command
             ];
         }
 
+        // Ordermentum orders waiting on a person (needs mapping, needs attention, failed): counts and the oldest few.
+        $counts = IntegrationInbox::parkedOrderCounts();
+        $ordermentum = array_sum($counts) === 0 ? null : [
+            'counts' => $counts,
+            'rows' => IntegrationInbox::where('channel', 'ordermentum')->whereIn('status', IntegrationInbox::PARKED)
+                ->orderBy('id')->get(['external_id', 'status', 'error', 'created_at'])->unique('external_id')->take(10)
+                ->map(fn (IntegrationInbox $i) => ['order' => $i->external_id, 'status' => str_replace('_', ' ', $i->status), 'error' => mb_strimwidth((string) $i->error, 0, 160, '…'), 'since' => $i->created_at->toDateString()])
+                ->values()->all(),
+        ];
+
         // Company settings → Reorder email: just the owner unless changed there.
         $to = collect(Setting::reorderEmailTo());
         if ($to->isEmpty()) {
@@ -67,7 +78,7 @@ class SendReorderSummary extends Command
             return self::SUCCESS;
         }
         foreach ($to as $email) {
-            Mail::to($email)->send(new ReorderSummaryMail($suppliers, $stockouts, BusinessDate::today(), $expiring));
+            Mail::to($email)->send(new ReorderSummaryMail($suppliers, $stockouts, BusinessDate::today(), $expiring, $ordermentum));
         }
         $this->info('Sent to '.$to->implode(', ').'.');
 

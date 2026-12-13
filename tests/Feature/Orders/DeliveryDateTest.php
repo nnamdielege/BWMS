@@ -53,7 +53,7 @@ class DeliveryDateTest extends TestCase
         $this->stockIn($this->product, 500);
 
         DeliveryArea::create(['code' => 'MON', 'name' => 'Monday area', 'weekdays' => [1], 'is_active' => true, 'sort_order' => 1])->places()->create(['postcode' => '4500', 'suburb' => '']);
-        DeliveryArea::create(['code' => 'NEXT', 'name' => 'Next-day area', 'weekdays' => [1], 'next_day_eligible' => true, 'is_active' => true, 'sort_order' => 2])->places()->create(['postcode' => '4600', 'suburb' => '']);
+        DeliveryArea::create(['code' => 'NEXT', 'name' => 'Next-day area', 'weekdays' => [1], 'next_day_weekdays' => [1, 2, 3, 4, 5], 'is_active' => true, 'sort_order' => 2])->places()->create(['postcode' => '4600', 'suburb' => '']);
     }
 
     protected function tearDown(): void

@@ -28,5 +28,9 @@ final class ChannelOrderData
         /** awaiting_payment holds a new order from picking; paid releases it; null says nothing about payment. */
         public readonly ?string $paymentStatus = null,
         public readonly ?string $payBy = null,
+        /** The portal's delivery type: standard | next_day | next_day_cbd | next_day_north; null when not sent. */
+        public readonly ?string $deliveryType = null,
+        /** When orders for that delivery closed (ISO 8601); null when not sent. */
+        public readonly ?string $deliveryCutoffAt = null,
     ) {}
 }

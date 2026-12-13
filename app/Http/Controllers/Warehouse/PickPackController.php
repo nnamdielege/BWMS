@@ -66,7 +66,7 @@ class PickPackController extends Controller
                     'waiting' => $readiness['ready']->count(),
                     'waiting_stock' => $this->service->stockRows($readiness['waiting']),
                     'active' => $active->count(),
-                    'orders' => $active->map(fn (Order $o) => ['id' => $o->id, 'number' => $o->number, 'customer' => $o->customer?->name, 'channel' => $o->channel->value, 'moved_from' => $o->original_delivery_date?->toDateString(), 'hold' => $o->holdSummary(), 'oversold_skus' => $o->oversoldSkus()])->values(),
+                    'orders' => $active->map(fn (Order $o) => ['id' => $o->id, 'number' => $o->number, 'customer' => $o->customer?->name, 'channel' => $o->channel->value, 'moved_from' => $o->original_delivery_date?->toDateString(), 'delivery' => $o->deliverySummary($run->area), 'hold' => $o->holdSummary(), 'oversold_skus' => $o->oversoldSkus()])->values(),
                     'held' => $active->where('payment_hold', true)->count(),
                     'lists' => $lists->map(fn (PickList $l) => [
                         'id' => $l->id, 'number' => $l->number, 'claimed_by' => $l->claimer?->name,

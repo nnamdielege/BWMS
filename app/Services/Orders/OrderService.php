@@ -99,6 +99,11 @@ class OrderService
             $order->forceFill(collect(['street', 'suburb', 'postcode', 'lat', 'lng', 'instructions'])
                 ->mapWithKeys(fn ($k) => ["delivery_{$k}" => $data->delivery[$k] ?? null])->all());
         }
+        // Full state, like the rest: what the channel sends now replaces what it sent before.
+        $order->forceFill([
+            'delivery_type' => $data->deliveryType,
+            'delivery_cutoff_at' => $data->deliveryCutoffAt ? Carbon::parse($data->deliveryCutoffAt)->utc() : null,
+        ]);
         $order->forceFill(['external_version' => $data->version])->save();
 
         if ($data->status === 'cancelled') {

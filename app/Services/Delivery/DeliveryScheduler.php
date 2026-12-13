@@ -16,7 +16,9 @@ use Illuminate\Database\QueryException;
 
 /**
  * Delivery runs (decided 2026-10-27). Delivery is by area on fixed weekdays;
- * some areas also get next-day delivery on any weekday. Orders must be in by
+ * some areas also take next-day deliveries on set weekdays (next_day_weekdays:
+ * CBD Mon/Tue/Thu/Fri, north Mon-Fri, as the portal offers). A date is valid
+ * for an area by DeliveryArea::acceptsDeliveryOn(). Orders must be in by
  * the cutoff (13:00) on the business day before delivery. A run = date + area.
  *
  * Every order has one delivery_date: the date its source gave, otherwise the next
@@ -64,11 +66,7 @@ class DeliveryScheduler
         $date = $placed->startOfDay()->addDay();
 
         for ($i = 0; $i < 21; $i++, $date = $date->addDay()) {
-            if (! $this->isBusinessDay($date)) {
-                continue;
-            }
-            $scheduled = $area->deliversOn($date->dayOfWeekIso) || $area->next_day_eligible;
-            if ($scheduled && $placed->lt($this->cutoffFor($date))) {
+            if ($area->acceptsDeliveryOn($date) && $placed->lt($this->cutoffFor($date))) {
                 return $date;
             }
         }
@@ -94,10 +92,10 @@ class DeliveryScheduler
         return $area ? $this->nextRunDate($area, now())->toDateString() : null;
     }
 
-    /** Whether the area has a run on that date: its weekdays, or any business day if it is next-day. */
+    /** Whether the area takes deliveries on that date: DeliveryArea::acceptsDeliveryOn(). */
     public function runsOn(DeliveryArea $area, CarbonImmutable $date): bool
     {
-        return $area->deliversOn($date->dayOfWeekIso) || ($area->next_day_eligible && $this->isBusinessDay($date));
+        return $area->acceptsDeliveryOn($date);
     }
 
     /** The date an order would get from this source date, written nowhere. */

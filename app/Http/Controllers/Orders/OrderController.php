@@ -53,7 +53,7 @@ class OrderController extends Controller
             ->when(($filters['flag'] ?? null) === 'review', fn ($q) => $q->where('needs_review', true))
             ->when($status === 'active', fn ($q) => $q->whereIn('status', ['open', 'picking', 'partially_dispatched']))
             ->when(! in_array($status, ['active', 'all'], true), fn ($q) => $q->where('status', $status))
-            ->with(['deliveryRun.area:id,name,sort_order', 'oversoldLines.product:id,sku'])
+            ->with(['deliveryRun.area:id,name,sort_order,weekdays,next_day_weekdays', 'oversoldLines.product:id,sku'])
             ->orderByRaw('delivery_date IS NULL, delivery_date')->latest('id')
             ->paginate(50)->withQueryString()
             ->through(fn (Order $o) => [
@@ -63,6 +63,7 @@ class OrderController extends Controller
                 'oversold' => $o->oversold, 'oversold_skus' => $o->oversoldSkus(), 'needs_review' => $o->needs_review,
                 'delivery_date' => $o->delivery_date?->toDateString(),
                 'moved_from' => $o->original_delivery_date?->toDateString(),
+                'delivery' => $o->deliverySummary($o->deliveryRun?->area),
                 'hold' => $o->holdSummary(),
                 'run' => $o->deliveryRun?->area?->name,
                 'review_notes' => array_values($o->review_notes ?? []),
@@ -141,6 +142,7 @@ class OrderController extends Controller
                 'delivery_date' => $order->delivery_date?->toDateString(),
                 'delivery_date_origin' => $order->delivery_date_origin,
                 'moved_from' => $order->original_delivery_date?->toDateString(),
+                'delivery' => $order->deliverySummary($order->deliveryRun?->area),
                 'hold' => $order->holdSummary(),
                 'on_pick_list' => $scheduler->onPickList($order),
                 'review_notes' => array_values($order->review_notes ?? []),

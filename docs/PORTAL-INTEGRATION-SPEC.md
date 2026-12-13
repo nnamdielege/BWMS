@@ -112,6 +112,8 @@ X-BWMS-Signature: …
 | `customer.portal_user_id` | Integer. Send it: without it the order has no customer. | `orders.retailer_id` |
 | `customer.business_name` | String, max 255. Only used the first time BWMS sees this user. | The buyer's business name |
 | `requested_delivery_date` | `YYYY-MM-DD`, Brisbane date. **Always send it.** | The value `placeOrder()` stores in `orders.requested_delivery_date` |
+| `delivery_type` | Optional. `standard`, `next_day`, `next_day_cbd` or `next_day_north`. Stored and shown (a **Next-day** badge); never moves the date. An unknown value is ignored, never refused. | `orders.delivery_type` (portal `DeliveryDateCalculator`) |
+| `delivery_cutoff_at` | Optional. ISO 8601 timestamp: when orders for this delivery closed. Stored and shown; an unreadable value is ignored. | `orders.delivery_cutoff_at` |
 | `payment_status` | `awaiting_payment` on **every order paid by Stripe**. See [Unpaid orders](#unpaid-orders-held-until-paid). Leave it out for invoice orders. | |
 | `pay_by` | Timestamp, sent with `awaiting_payment` | The session's `expires_at`, or `orders.payment_due_at` for a payment link |
 | `delivery.street` | String, max 255 | `delivery_address['street']` |
