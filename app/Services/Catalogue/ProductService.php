@@ -22,6 +22,7 @@ class ProductService
     public function save(Product $product, array $data): Product
     {
         return DB::transaction(function () use ($product, $data) {
+            $wasSellable = $this->sellableListedPackIds($product);
             $product->fill(Arr::except($data, ['units']))->save();
 
             $units = collect($data['units']);
@@ -56,7 +57,7 @@ class ProductService
             }
 
             $this->deleteRemovedUnits($product, $keptIds);
-            $this->assertListedPacksSellable($product);
+            $this->assertListedPacksSellable($product, $wasSellable);
 
             return $product->load('units.barcodes');
         });
@@ -112,15 +113,17 @@ class ProductService
         }
     }
 
-    /** @param  list<int>  $keptIds */
     /**
      * A pack a channel sells (an Ordermentum or portal listing points at it) must stay sellable:
-     * otherwise every order for it fails to save and is lost (seen 2026-11/12). Move the listing
-     * to another pack first.
+     * otherwise every order for it fails to save and is lost (seen 2026-11/12). Only this save is
+     * judged: a listed pack it turns unsellable is refused, one that already was is left to
+     * listedPackWarning(), so it doesn't block unrelated edits.
+     *
+     * @param  list<int>  $wasSellable  listed packs that were sellable before the save
      */
-    private function assertListedPacksSellable(Product $product): void
+    private function assertListedPacksSellable(Product $product, array $wasSellable): void
     {
-        $listed = ChannelListing::where('product_id', $product->id)
+        $listed = ChannelListing::where('product_id', $product->id)->whereIn('product_unit_id', $wasSellable)
             ->whereHas('unit', fn ($q) => $q->where('sellable', false))->with('unit:id,name')->get();
         if ($listed->isNotEmpty()) {
             throw ValidationException::withMessages(['units' => $listed->groupBy('product_unit_id')->map(fn ($l) => sprintf(
@@ -130,11 +133,36 @@ class ProductService
         }
     }
 
+    /** @return list<int> the product's listed packs that are sellable now */
+    private function sellableListedPackIds(Product $product): array
+    {
+        return $product->exists
+            ? ChannelListing::where('product_id', $product->id)->whereHas('unit', fn ($q) => $q->where('sellable', true))
+                ->pluck('product_unit_id')->unique()->map(fn ($id) => (int) $id)->values()->all()
+            : [];
+    }
+
+    /** A listed pack that is already unsellable: its orders fail. Shown as a warning, never a reason to refuse a save. */
+    public static function listedPackWarning(Product $product): ?string
+    {
+        $listed = ChannelListing::where('product_id', $product->id)
+            ->whereHas('unit', fn ($q) => $q->where('sellable', false))->with('unit:id,name')->get();
+        if ($listed->isEmpty()) {
+            return null;
+        }
+
+        return $listed->groupBy('product_unit_id')->map(fn ($l) => sprintf(
+            'Pack "%s" is sold on %s but isn\'t sellable, so its orders can\'t be saved. Make it sellable, or point the listing at another pack.',
+            $l->first()->unit->name, $l->map(fn (ChannelListing $x) => self::channelName($x->channel))->unique()->implode(' and '),
+        ))->implode(' ');
+    }
+
     private static function channelName(string $channel): string
     {
         return $channel === 'ordermentum' ? 'Ordermentum' : ucfirst($channel);
     }
 
+    /** @param  list<int>  $keptIds */
     private function deleteRemovedUnits(Product $product, array $keptIds): void
     {
         foreach ($product->units()->whereNotIn('id', $keptIds)->get() as $unit) {

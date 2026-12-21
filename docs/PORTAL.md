@@ -84,7 +84,7 @@ Fill the template from the portal's `products` table:
 | `portal_item_id` | `id` | Required for a mapping. The ID BWMS uses as `portal_product_id`. |
 | `sku` | `sku` | How it finds the product Ordermentum already created. |
 | `name` | `name` | |
-| `pack_name`, `pack_size` | **Chosen by a person** | The BWMS pack equal to **one portal sell unit**. Don't derive these from `unit` / `unit_quantity`: the same sell unit can be written "1 × carton" or "12 × bottle" (`docs/portal-bwms-integration.md`). If the file leaves them blank, a pack in the name is used, otherwise the row is "Check pack". |
+| `pack_name`, `pack_size` | **Chosen by a person** | The BWMS pack equal to **one portal sell unit**. Don't derive these from `unit` / `unit_quantity`: the same sell unit can be written "1 × carton" or "12 × bottle" (`docs/portal-bwms-integration.md`). If the file leaves them blank, a new product gets one "Unit" × 1 pack and an existing one maps to its sellable default sale pack: a pack in the name is never used. A `pack_size` above 1 needs a `pack_name`. |
 | `sell_on_portal` | `yes` | |
 | `active` | `is_active` | |
 | `range` | first category (optional) | |

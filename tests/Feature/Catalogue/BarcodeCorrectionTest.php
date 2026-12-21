@@ -62,7 +62,7 @@ class BarcodeCorrectionTest extends TestCase
 
         $this->actingAs($this->manager)->put(route('barcodes.update', $b), ['barcode' => '9300000000010'])->assertSessionHasErrors('barcode'); // wrong check digit
         $this->actingAs($this->manager)->put(route('barcodes.update', $b), ['barcode' => self::OTHER])
-            ->assertSessionHasErrors(['barcode' => 'This barcode is on SOY-1 Soy milk (Each).']);
+            ->assertSessionHasErrors(['barcode' => 'This barcode is on SOY-1 Soy milk (Unit).']);
         $this->assertSame(self::GOOD, $b->fresh()->barcode);
 
         $this->actingAs($this->manager)->put(route('barcodes.update', $b), ['barcode' => self::THIRD])->assertSessionHasNoErrors();
@@ -115,7 +115,7 @@ class BarcodeCorrectionTest extends TestCase
         $logs = AuditLog::where('event', 'barcode_moved')->get();
         $this->assertEqualsCanonicalizing([$this->milk->id, $this->soy->id], $logs->pluck('auditable_id')->map(fn ($id) => (int) $id)->all());
         $this->assertSame(['product' => 'MILK-1 Oat milk', 'pack' => 'Carton'], $logs[0]->old_values);
-        $this->assertSame(['product' => 'SOY-1 Soy milk', 'pack' => 'Each'], $logs[0]->new_values);
+        $this->assertSame(['product' => 'SOY-1 Soy milk', 'pack' => 'Unit'], $logs[0]->new_values);
         $this->assertSame(['barcode' => self::GOOD], $logs[0]->meta);
         $this->assertSame($this->manager->id, $logs[0]->user_id);
 
@@ -129,7 +129,7 @@ class BarcodeCorrectionTest extends TestCase
 
         $this->actingAs($this->manager)->get(route('barcodes.index', ['code' => self::GOOD]))->assertOk()
             ->assertInertia(fn (AssertableInertia $p) => $p->component('products/BarcodeLookup')
-                ->where('match.product.sku', 'MILK-1')->where('match.unit.name', 'Each')->where('match.last_on_pack', true)->where('can.manage', true));
+                ->where('match.product.sku', 'MILK-1')->where('match.unit.name', 'Unit')->where('match.last_on_pack', true)->where('can.manage', true));
         $this->actingAs($this->manager)->get(route('barcodes.index', ['code' => self::OTHER]))->assertInertia(fn (AssertableInertia $p) => $p->where('match', null));
 
         $this->actingAs($this->manager)->post(route('barcodes.move', $b), ['product_unit_id' => $this->unit($this->milk, 12)->id])->assertSessionHasNoErrors();

@@ -83,7 +83,7 @@ class PortalMapUpdateTest extends TestCase
         [$code, $out] = $this->update($csv, dryRun: true);
 
         $this->assertSame(0, $code);
-        $this->assertMatchesRegularExpression('/9001\s*\|\s*774400\s*\|\s*Each ×1\s*\|\s*Carton ×12\s*\|\s*would change/u', $out);
+        $this->assertMatchesRegularExpression('/9001\s*\|\s*774400\s*\|\s*Unit ×1\s*\|\s*Carton ×12\s*\|\s*would change/u', $out);
         $this->assertMatchesRegularExpression('/774400\s*\|\s*bottle\s*\|.*\|\s*36 = 3 Carton\s*\|\s*36 \(opening [\d-]+\)\s*\|\s*all multiples of 12: looks entered in base units/u', $out);
         $this->assertStringContainsString('Dry run: nothing was saved.', $out);
         $this->assertSame(1, $this->packOf('9001'));
@@ -95,7 +95,7 @@ class PortalMapUpdateTest extends TestCase
         $this->assertStringContainsString('1 changed, 0 unchanged, 0 refused.', $out);
         $this->assertSame(12, $this->packOf('9001'));
         $audit = AuditLog::where('event', 'portal_listing_repointed')->sole();
-        $this->assertSame(['Each ×1', 'Carton ×12'], [$audit->old_values['pack'], $audit->new_values['pack']]);
+        $this->assertSame(['Unit ×1', 'Carton ×12'], [$audit->old_values['pack'], $audit->new_values['pack']]);
 
         [, $out] = $this->update($csv, dryRun: false);
         $this->assertStringContainsString('0 changed, 1 unchanged, 0 refused.', $out, 'running it again changes nothing');
@@ -112,7 +112,7 @@ class PortalMapUpdateTest extends TestCase
         [$code, $out] = $this->update("portal_product_id,sku,pack_qty\n9002,TNBM,6\n9003,WMWC,24\n9004,774411,12\n9004,TNBM,1\n,NOPE,12\n,774411,\n", dryRun: false);
 
         $this->assertSame(1, $code);
-        $this->assertStringContainsString('REFUSED: TNBM has no pack of 6 (it has Each ×1). Add the pack on the product page first.', $out);
+        $this->assertStringContainsString('REFUSED: TNBM has no pack of 6 (it has Unit ×1). Add the pack on the product page first.', $out);
         $this->assertStringContainsString("REFUSED: WMWC's Case ×24 isn't sellable.", $out);
         $this->assertStringContainsString('REFUSED: portal product 9004 is mapped to another product, not TNBM.', $out);
         $this->assertStringContainsString('REFUSED: unknown SKU NOPE.', $out);

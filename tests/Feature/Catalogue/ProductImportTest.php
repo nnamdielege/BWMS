@@ -3,6 +3,7 @@
 namespace Tests\Feature\Catalogue;
 
 use App\Authorization\Permissions;
+use App\Integrations\Ordermentum\OrdermentumCatalogue;
 use App\Jobs\FetchOrdermentumCatalogue;
 use App\Jobs\ProcessOrdermentumOrder;
 use App\Models\AuditLog;
@@ -17,6 +18,7 @@ use App\Models\StockMovement;
 use App\Models\User;
 use App\Services\Catalogue\Import\ImportFileReader;
 use App\Services\Catalogue\Import\ImportPreviewStore;
+use App\Services\Catalogue\Import\ProductImportPlanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -104,6 +106,12 @@ class ProductImportTest extends TestCase
         return $this->actingAs($this->manager)->post(route('product-import.apply'), ['token' => session('product_import_token'), 'edits' => $edits]);
     }
 
+    /** What the products:import ordermentum command would do, row by row. */
+    private function planOrdermentum(): array
+    {
+        return app(ProductImportPlanner::class)->plan(app(OrdermentumCatalogue::class)->items());
+    }
+
     private function rowsBySku(array $preview): array
     {
         return array_column($preview['rows'], null, 'sku');
@@ -113,8 +121,8 @@ class ProductImportTest extends TestCase
     private function packedProduct(string $sku = 'SODA-12', int $case = 12, array $attrs = []): Product
     {
         $p = Product::factory()->create($attrs + ['sku' => $sku, 'name' => 'Soda 330ml x 12', 'sell_channels' => 'none']);
-        $p->units()->update(['name' => 'Each']);
-        $p->units()->create(['name' => 'Case', 'base_qty' => $case, 'sellable' => true, 'purchasable' => true]);
+        $p->units()->update(['name' => 'Each', 'default_sale' => false, 'default_purchase' => false]);
+        $p->units()->create(['name' => 'Case', 'base_qty' => $case, 'sellable' => true, 'purchasable' => true, 'default_sale' => true, 'default_purchase' => true]);
 
         return $p->fresh('units');
     }
@@ -125,23 +133,26 @@ class ProductImportTest extends TestCase
             'product_unit_id' => $p->units()->where('base_qty', $qty)->value('id')]);
     }
 
-    public function test_an_ordermentum_variant_becomes_a_product_with_packs_and_a_listing_with_sync_off()
+    public function test_an_ordermentum_variant_becomes_a_product_with_one_unit_pack_and_a_listing_with_sync_off()
     {
         $this->fakeOrdermentum([$this->variant('v-1', '283991', 'Strawberry Matcha Giddy Fizz Soda 330ml x 12')], ['v-1' => ['Healthy Sodas']]);
 
+        $row = $this->rowsBySku(['rows' => $this->planOrdermentum()])['283991'];
+        $this->assertSame(['new', false], [$row['group'], $row['check_pack']]);
+        $this->assertStringContainsString('reads as Pack ×12. Only the Unit pack is made', implode(' ', $row['notes']));
         $this->importNow();
 
         $p = Product::where('sku', '283991')->sole();
         $this->assertSame('Strawberry Matcha Giddy Fizz Soda 330ml x 12', $p->name);
-        $this->assertSame('330ml bottle', $p->base_unit);
+        $this->assertSame('unit', $p->base_unit, 'One Unit is what Ordermentum sells: the ×12 in the name is not applied');
         $this->assertSame('ordermentum', $p->sell_channels);
         $this->assertSame('37.52', (string) $p->sell_price);
         $this->assertSame('Healthy Sodas', $p->range->name);
-        $this->assertSame([['Each', 1, false], ['Case', 12, true]], $p->units->map(fn ($u) => [$u->name, $u->base_qty, $u->default_sale])->all());
+        $this->assertSame([['Unit', 1, true, true, true, true, true]], $p->units->map(fn ($u) => [$u->name, $u->base_qty, $u->is_base, $u->sellable, $u->purchasable, $u->default_sale, $u->default_purchase])->all());
 
         $listing = ChannelListing::sole();
         $this->assertSame(['ordermentum', 'v-1', 'p-v-1', '283991', 'loc-1'], [$listing->channel, $listing->external_variant_id, $listing->external_product_id, $listing->external_sku, $listing->external_location_id]);
-        $this->assertSame(12, $listing->unit->base_qty);
+        $this->assertSame($p->units->sole()->id, $listing->product_unit_id);
         $this->assertFalse($listing->sync_enabled, 'Pushing stays a decision on the Sync screen');
         $this->assertNull($listing->push_requested_at);
         $this->assertSame(0, $p->units->flatMap->barcodes->count(), 'The "x6e06507d" barcode is not a GTIN');
@@ -344,7 +355,7 @@ class ProductImportTest extends TestCase
 
     public function test_one_row_can_carry_both_channels_and_a_portal_import_later_only_adds_its_mapping()
     {
-        $this->upload($this->csv([['sku' => 'ROW-1', 'name' => 'Soda 330ml x 12', 'pack_size' => '12', 'ordermentum_variant_id' => 'v-1', 'portal_item_id' => '5']]));
+        $this->upload($this->csv([['sku' => 'ROW-1', 'name' => 'Soda 330ml x 12', 'pack_name' => 'Carton', 'pack_size' => '12', 'ordermentum_variant_id' => 'v-1', 'portal_item_id' => '5']]));
         $this->applyPreview();
         $this->assertSame('both', Product::sole()->sell_channels);
         $this->assertSame(2, ChannelListing::count());
@@ -359,38 +370,73 @@ class ProductImportTest extends TestCase
         $this->assertSame('both', Product::where('sku', 'ORD-1')->value('sell_channels'));
     }
 
-    public function test_an_unparseable_pack_is_check_pack_and_needs_a_value_before_it_applies()
+    public function test_a_pack_the_name_cant_tell_still_comes_in_on_one_unit_pack()
     {
         $this->fakeOrdermentum([$this->variant('v-1', 'SYRUP-1', 'Dash Syrup 750ml'), $this->variant('v-2', 'MISC', 'misc - gst free')]);
 
-        $this->dryRun()->expectsOutputToContain('Check pack (a value is needed): 2')->assertSuccessful();
+        $this->dryRun()->expectsOutputToContain('Check pack (a value is needed): 0')->assertSuccessful();
         $this->importNow();
-        $this->assertSame(0, Product::count(), 'The command has no way to fill them in, so it leaves them out');
+        foreach (['SYRUP-1', 'MISC'] as $sku) {
+            $p = Product::where('sku', $sku)->sole();
+            $this->assertSame([['Unit', 1, 'unit']], $p->units->map(fn ($u) => [$u->name, $u->base_qty, $p->base_unit])->all());
+            $this->assertSame($p->units->sole()->id, $p->channelListings()->sole()->product_unit_id);
+        }
 
-        $preview = $this->upload($this->csv([['sku' => 'SYRUP-1', 'name' => 'Dash Syrup 750ml']]));
+        $preview = $this->upload($this->csv([['sku' => 'SYRUP-2', 'name' => 'Dash Syrup 750ml']]));
         $row = $preview['rows'][0];
-        $this->assertTrue($row['check_pack']);
-        $this->assertSame(['Each', 1], [$row['suggested']['pack_name'], $row['suggested']['pack_size']]);
+        $this->assertFalse($row['check_pack']);
+        $this->assertSame(['Unit', 1], [$row['suggested']['pack_name'], $row['suggested']['pack_size']], 'The suggestion is a single, named Unit');
 
-        $this->applyPreview()->assertSessionHasErrors('edits');
-        $this->assertSame(0, Product::count());
-
-        $this->applyPreview([$row['key'] => ['pack_name' => 'Each', 'pack_size' => 1, 'base_unit' => '750ml bottle']])->assertSessionHas('success');
-        $p = Product::sole();
+        $this->applyPreview([$row['key'] => ['pack_size' => 1, 'base_unit' => '750ml bottle']])->assertSessionHas('success');
+        $p = Product::where('sku', 'SYRUP-2')->sole();
         $this->assertSame('750ml bottle', $p->base_unit);
-        $this->assertSame(['Each'], $p->units()->pluck('name')->all());
+        $this->assertSame(['Unit'], $p->units()->pluck('name')->all());
         $this->assertTrue($p->baseUnit->default_sale);
     }
 
-    public function test_a_new_mapping_on_an_existing_product_never_assumes_a_pack()
+    public function test_a_hand_given_bigger_pack_needs_its_own_name_and_sits_on_top_of_the_unit()
     {
-        $this->packedProduct('SYRUP-1');
+        $row = $this->upload($this->csv([['sku' => 'BIG-1', 'name' => 'Soda 330ml x 12', 'pack_size' => '12']]))['rows'][0];
+        $this->assertSame('conflict', $row['group']);
+        $this->assertStringContainsString('Give the ×12 pack a name', $row['reason']);
+
+        $row = $this->upload($this->csv([['sku' => 'BIG-1', 'name' => 'Soda 330ml x 12', 'pack_name' => 'unit', 'pack_size' => '12']]))['rows'][0];
+        $this->assertStringContainsString("\"Unit\" is the ×1 pack's name", $row['reason']);
+
+        $this->upload($this->csv([['sku' => 'BIG-1', 'name' => 'Soda 330ml x 12', 'pack_name' => 'Tray', 'pack_size' => '12', 'ordermentum_variant_id' => 'v-1']]));
+        $this->applyPreview()->assertSessionHas('success');
+        $p = Product::sole();
+        $this->assertSame([['Unit', 1, false], ['Tray', 12, true]], $p->units->map(fn ($u) => [$u->name, $u->base_qty, $u->default_sale])->all());
+        $this->assertSame(12, ChannelListing::sole()->unit->base_qty);
+    }
+
+    public function test_a_new_mapping_goes_to_the_default_sale_pack_whatever_the_name_reads_as()
+    {
+        $p = $this->packedProduct('SYRUP-1', 24);
 
         $row = $this->upload($this->csv([['sku' => 'SYRUP-1', 'name' => 'Soda 330ml x 12', 'ordermentum_variant_id' => 'v-1', 'pack_size' => '']]))['rows'][0];
-        $this->assertSame('mapping', $row['group'], 'The name reads as Case ×12');
+        $this->assertSame(['mapping', false], [$row['group'], $row['check_pack']]);
+        $this->assertStringContainsString('Maps to the default sale pack (Case ×24). The name reads as Pack ×12', implode(' ', $row['notes']));
+        $this->applyPreview()->assertSessionHas('success');
+
+        $this->assertSame(24, ChannelListing::sole()->unit->base_qty);
+        $this->assertSame([1, 24], $p->units()->pluck('base_qty')->all(), 'No ×12 pack is added from the name');
 
         $row = $this->upload($this->csv([['sku' => 'SYRUP-1', 'name' => 'Soda', 'portal_item_id' => '8']]))['rows'][0];
-        $this->assertTrue($row['check_pack']);
+        $this->assertFalse($row['check_pack']);
+        $this->assertContains('Portal mapping', $row['changes']);
+    }
+
+    public function test_a_new_mapping_is_refused_when_the_default_sale_pack_isnt_sellable()
+    {
+        $p = $this->packedProduct('SYRUP-1');
+        $p->units->firstWhere('base_qty', 12)->forceFill(['sellable' => false])->save();
+
+        $row = $this->upload($this->csv([['sku' => 'SYRUP-1', 'name' => 'Soda 330ml x 12', 'ordermentum_variant_id' => 'v-1']]))['rows'][0];
+        $this->assertSame('conflict', $row['group']);
+        $this->assertStringContainsString("isn't a sellable pack", $row['reason']);
+        $this->applyPreview();
+        $this->assertSame(0, ChannelListing::count(), 'Never mapped to the first sellable pack instead');
     }
 
     public function test_excluded_rows_are_left_out_and_excluding_one_of_a_pair_clears_the_conflict()
@@ -537,7 +583,7 @@ class ProductImportTest extends TestCase
     public function test_each_product_gets_one_audit_entry_with_its_source()
     {
         $existing = $this->packedProduct();
-        $mappedOnly = $this->packedProduct('MAP-1');
+        $mappedOnly = $this->packedProduct('MAP-1', attrs: ['sell_price' => '37.52']);
         $mappedOnly->forceFill(['range_id' => Range::create(['name' => 'Sodas'])->id])->save();
         $this->fakeOrdermentum([
             $this->variant('v-1', 'NEW-1', 'New 330ml x 12'),
@@ -581,7 +627,7 @@ class ProductImportTest extends TestCase
 
     public function test_apply_checks_live_data_again_so_a_change_after_the_preview_is_not_overwritten()
     {
-        $row = $this->upload($this->csv([['sku' => 'LATE-1', 'name' => 'Soda 330ml x 12', 'pack_size' => '12', 'ordermentum_variant_id' => 'v-1']]))['rows'][0];
+        $row = $this->upload($this->csv([['sku' => 'LATE-1', 'name' => 'Soda 330ml x 12', 'pack_name' => 'Carton', 'pack_size' => '12', 'ordermentum_variant_id' => 'v-1']]))['rows'][0];
         $this->assertSame('new', $row['group']);
 
         $someoneElse = $this->packedProduct('OTHER-1');
@@ -668,7 +714,7 @@ class ProductImportTest extends TestCase
     public function test_the_command_imports_a_file()
     {
         $path = tempnam(sys_get_temp_dir(), 'csv');
-        file_put_contents($path, "sku,name,pack_size,portal_item_id\nFILE-1,Soda 330ml x 12,12,9\n");
+        file_put_contents($path, "sku,name,pack_name,pack_size,portal_item_id\nFILE-1,Soda 330ml x 12,Carton,12,9\n");
 
         $this->importNow("file={$path}");
         unlink($path);

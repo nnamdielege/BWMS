@@ -34,11 +34,11 @@ use Illuminate\Support\Facades\DB;
  */
 class PackSetupService
 {
-    /** Products still on the single default pack created by the legacy migration. */
+    /** Products still on the single default pack created by the legacy migration: base unit "unit", one pack, the base. Found by flags, not by the pack's name. */
     public static function defaultPackProducts(): Builder
     {
         return Product::query()->where('base_unit', 'unit')->where('is_stock_tracked', true)
-            ->whereHas('units', fn ($q) => $q->where('name', 'Unit')->where('base_qty', 1))
+            ->whereHas('units', fn ($q) => $q->where('is_base', true))
             ->has('units', '=', 1);
     }
 
@@ -46,7 +46,7 @@ class PackSetupService
     public static function isOnDefaultPack(Product $product): bool
     {
         return $product->base_unit === 'unit' && $product->is_stock_tracked && $product->units->count() === 1
-            && $product->units->first()->name === 'Unit' && $product->units->first()->base_qty === 1;
+            && $product->units->first()->is_base;
     }
 
     /**

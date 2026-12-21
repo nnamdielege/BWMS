@@ -81,7 +81,7 @@ It takes about a minute and:
 1. Rebuilds `bwms_next` from the migrations and seeders.
 2. Keeps your user accounts (passwords, 2FA, roles). The first time, it also adds `manager@local.test` (warehouse manager) and `picker@local.test` (warehouse staff), and prints their passwords once.
 3. Imports the real products, suppliers, customers and PO history from your local `bwms_legacy_prod` (read-only).
-4. Sets default packs: when a product name states a case size ("x 12", "12x260ml", "(500ml X 24)"), base unit "each" plus a "Case ×N" pack, which is what the old "Unit" was. Other products keep their single "Unit" pack.
+4. Leaves every product on its single "Unit" pack, as on production: no "Case" pack is added from the name. Add packs by hand where a test needs one.
 5. Marks kombucha, juice and smoothie products as chilled and batch-tracked, and milks as batch-tracked. These are test assumptions, not real product settings.
 6. Adds pick bins A-01 to A-04 (walk order 10–40) and COOL-01 (50) at Clontarf.
 7. Adds a portal listing for every stock-tracked product, with portal product ID = 10000 + the BWMS product ID, sync off.
@@ -125,11 +125,11 @@ As `manager@local.test` on the PC, then `picker@local.test` on the handheld.
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | Note one product's figures on **Stock on hand** (search its SKU), for example a cold brew with a Case ×15. | On hand, Sellable, Reserved 0, Available. |
-| 2 | **Orders → New order**: a customer whose postcode is in a delivery area, **If short at picking = Backorder the rest**, 2 cases of that product plus 1 of another. **Create order & reserve stock**. | Order **Open**, with a run "‹date› · ‹area›". On **Stock on hand**, Reserved is up and Available down by 2 cases' worth of units. |
+| 1 | Note one product's figures on **Stock on hand** (search its SKU), for example a cold brew sold by the Unit. | On hand, Sellable, Reserved 0, Available. |
+| 2 | **Orders → New order**: a customer whose postcode is in a delivery area, **If short at picking = Backorder the rest**, 2 of that product plus 1 of another. **Create order & reserve stock**. | Order **Open**, with a run "‹date› · ‹area›". On **Stock on hand**, Reserved is up and Available down by 2 sale packs' worth of units. |
 | 3 | Handheld: **Pick & pack (phone/handheld)** → that run → **Pick 1 new order(s)**. | The pick list opens on the first line, in walk order (chilled lines last). |
 | 4 | Scan a **wrong** bin label. | Red message "That is bin …; this line is in …", double buzz. |
-| 5 | Scan the right bin, then the product barcode once per case. | "Bin ✓", then the count goes up; the line confirms itself when it matches. |
+| 5 | Scan the right bin, then the product barcode once per pack. | "Bin ✓", then the count goes up; the line confirms itself when it matches. |
 | 6 | On the second line, tap **Short / not found** and enter fewer than asked. | Next line, or "All lines picked". **Dashboard → Bins to count** lists that bin. |
 | 7 | **Go to packing**: tick every line, Cartons = 1, **Packed**. Tap **Packing slip**. | Green "Packed: 1 carton(s) by …"; ticks stay on. An A5 PDF opens. |
 | 8 | **To dispatch** → **Dispatch run** → OK. | The run's manifest shows the order **Partially dispatched**. |
@@ -176,9 +176,9 @@ php artisan om:simulate-webhook SIM-1001 --lines=283939:2,MLKOAT:1 --customer=<c
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | `php artisan om:simulate-webhook SIM-1001 --lines=<SKU>:2` | HTTP 200. Inbox **processed** (signature `valid_hex`). The order is **Open** with Reserved = 2 cases. |
-| 2 | `… SIM-1001 --event=updated --lines=<SKU>:3` (for a real order, without `--lines`, the first line goes up by 1) | Same order; Reserved = 3 cases. Available drops by one more case. |
-| 3 | `… SIM-1001 --event=cancelled` | Order **Cancelled**; Reserved 0; Cancelled = 3 cases. Available is back. |
+| 1 | `php artisan om:simulate-webhook SIM-1001 --lines=<SKU>:2` | HTTP 200. Inbox **processed** (signature `valid_hex`). The order is **Open** with Reserved = 2 packs. |
+| 2 | `… SIM-1001 --event=updated --lines=<SKU>:3` (for a real order, without `--lines`, the first line goes up by 1) | Same order; Reserved = 3 packs. Available drops by one more pack. |
+| 3 | `… SIM-1001 --event=cancelled` | Order **Cancelled**; Reserved 0; Cancelled = 3 packs. Available is back. |
 | 4 | `… SIM-1001 --bad-signature` | HTTP **401** `invalid_signature`; nothing stored ("Rejected as expected"). |
 | 5 | `… SIM-1002 --lines=<SKU>:1 --unmapped` | Inbox **needs_mapping**; no order. **Sync** lists the simulated item. Mapping it processes the order. |
 | 6 | **Sync → Inbound events → Replay** on a processed event (confirm) | Processed again; nothing changes, because the version is the same. |
@@ -226,7 +226,7 @@ Quantities are portal packs. Without `--lines`, it picks the first portal listin
 | # | Do | Expect |
 |---|---|---|
 | 1 | Note a product's On hand, Sellable and Available. | |
-| 2 | **Purchase orders → New purchase order**: supplier, the product, 2 cases, a cost. **Create draft** → **Mark as sent**. (**Email supplier** only writes to `laravel.log`.) | PO **Sent**. |
+| 2 | **Purchase orders → New purchase order**: supplier, the product, 2 packs, a cost. **Create draft** → **Mark as sent**. (**Email supplier** only writes to `laravel.log`.) | PO **Sent**. |
 | 3 | **Receive** → **Fill all outstanding**. For a batch-tracked product, enter a lot and best-before. Put 1 unit under **Damaged**. **Post receipt**. | PO **Received**. The receipt is listed with the docket and who received it. |
 | 4 | **Stock on hand** for the product | On hand up by everything received; Sellable and **Available** up by the accepted units; the damaged unit sits in QUARANTINE (on hand, not sellable). |
 | 5 | **Movement history** | "Receipt" rows, plus one into QUARANTINE. |

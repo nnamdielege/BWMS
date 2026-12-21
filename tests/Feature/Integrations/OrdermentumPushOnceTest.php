@@ -70,7 +70,7 @@ class OrdermentumPushOnceTest extends TestCase
         $this->artisan('channels:ordermentum', ['action' => 'push-once', '--dry-run' => true])
             ->expectsTable(['SKU', 'Pack', 'WMS available', 'Buffer', 'Last pushed', 'Last pushed at', 'Would send'], [
                 ['MILK', 'Carton (6)', 3, 1, 0, '2026-11-01 18:00', 2],
-                ['TEA', 'Each', 4, '', 7, '2026-11-02 18:00', 4],
+                ['TEA', 'Unit', 4, '', 7, '2026-11-02 18:00', 4],
             ])
             ->expectsOutputToContain('Dry run: nothing sent')
             ->assertSuccessful();

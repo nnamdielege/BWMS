@@ -26,7 +26,7 @@ class ProductFactory extends Factory
     {
         return $this->afterCreating(function (Product $product) {
             if (! $product->units()->exists()) {
-                $product->units()->create(['name' => 'Each', 'base_qty' => 1, 'is_base' => true, 'default_purchase' => true, 'default_sale' => true]);
+                $product->units()->create(['name' => 'Unit', 'base_qty' => 1, 'is_base' => true, 'purchasable' => true, 'sellable' => true, 'default_purchase' => true, 'default_sale' => true]);
             }
         });
     }

@@ -13,16 +13,16 @@ class PackParserTest extends TestCase
     {
         return [
             'brief example' => ['Carton 12 x 1L', 'Carton', 12, '1L bottle'],
-            'size first' => ['Strawberry Matcha Giddy Fizz Soda 330ml x 12', 'Case', 12, '330ml bottle'],
-            'quantity first, no spaces' => ['Simple Green Smoothie 12x325mL', 'Case', 12, '325ml bottle'],
-            'in brackets' => ['Milk Lab Coconut Milk (8x1lt)', 'Case', 8, '1L bottle'],
-            'capital X' => ['Coco Coast Lychee Coconut Water (500ml X 24) CocoCoast', 'Case', 24, '500ml bottle'],
-            'decimal size' => ['Aussie Pure Water 1.5lt x6', 'Case', 6, '1.5L bottle'],
+            'size first' => ['Strawberry Matcha Giddy Fizz Soda 330ml x 12', 'Pack', 12, '330ml bottle'],
+            'quantity first, no spaces' => ['Simple Green Smoothie 12x325mL', 'Pack', 12, '325ml bottle'],
+            'in brackets' => ['Milk Lab Coconut Milk (8x1lt)', 'Pack', 8, '1L bottle'],
+            'capital X' => ['Coco Coast Lychee Coconut Water (500ml X 24) CocoCoast', 'Pack', 24, '500ml bottle'],
+            'decimal size' => ['Aussie Pure Water 1.5lt x6', 'Pack', 6, '1.5L bottle'],
             'carton named as CTN' => ['Salam Chai Vanilla 1kg x12 (CTN)', 'Carton', 12, '1kg pack'],
-            'grams' => ['KOJA Plant Protein Bar Peanut Fudge 45g x16', 'Case', 16, '45g bar'],
-            '"free" in a name is not a deal' => ['Milk Lab Lactose Free (12x1lt)', 'Case', 12, '1L bottle'],
-            'a named can' => ['Soda 330ml x 12 can', 'Case', 12, '330ml can'],
-            'one of' => ['Filter 1 x 1L', 'Each', 1, '1L bottle'],
+            'grams' => ['KOJA Plant Protein Bar Peanut Fudge 45g x16', 'Pack', 16, '45g bar'],
+            '"free" in a name is not a deal' => ['Milk Lab Lactose Free (12x1lt)', 'Pack', 12, '1L bottle'],
+            'a named can' => ['Soda 330ml x 12 can', 'Pack', 12, '330ml can'],
+            'one of' => ['Filter 1 x 1L', 'Unit', 1, '1L bottle'],
             'pack word and count' => ['Carton of 24', 'Carton', 24, 'each'],
         ];
     }
@@ -70,6 +70,6 @@ class PackParserTest extends TestCase
 
         $this->assertFalse($pack['sure']);
         $this->assertNull($pack['pack_size'], 'Never applied without a person');
-        $this->assertSame(['pack_name' => 'Each', 'pack_size' => 1, 'base_unit' => '750ml bottle'], $pack['suggested']);
+        $this->assertSame(['pack_name' => 'Unit', 'pack_size' => 1, 'base_unit' => '750ml bottle'], $pack['suggested']);
     }
 }

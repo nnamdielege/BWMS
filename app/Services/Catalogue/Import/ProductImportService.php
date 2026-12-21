@@ -153,11 +153,13 @@ class ProductImportService
 
     private function create(array $a, ?int $rangeId): Product
     {
+        // The planner always gives a pack: the ×1 "Unit" unless one was given by hand. A bigger hand-given
+        // pack sits on top of the Unit and is the one sold; nothing else is ever added.
         $pack = $a['pack'];
         $sold = ['name' => $pack['name'], 'base_qty' => $pack['size'], 'purchasable' => true, 'sellable' => true, 'default_purchase' => true, 'default_sale' => true,
             'barcodes' => $a['barcode'] ? [$a['barcode']] : []];
         $units = $pack['size'] > 1
-            ? [['name' => 'Each', 'base_qty' => 1, 'purchasable' => true, 'sellable' => true], $sold]
+            ? [['name' => ProductImportPlanner::BASE_PACK, 'base_qty' => 1, 'purchasable' => true, 'sellable' => true], $sold]
             : [$sold];
 
         return $this->products->save(new Product, $a['create'] + ['range_id' => $rangeId, 'units' => $units]);

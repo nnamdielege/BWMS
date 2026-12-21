@@ -25,7 +25,7 @@ type Listing = {
     remote_status: string | null;
     pending: boolean;
 };
-type Suggestion = { id: number; sku: string; name: string; units: { id: number; name: string; base_qty: number; sellable: boolean }[] };
+type Suggestion = { id: number; sku: string; name: string; units: { id: number; name: string; base_qty: number; sellable: boolean; default_sale: boolean }[] };
 
 type Props = {
     switches: { push_enabled: boolean; ingest_enabled: boolean; webhook_configured: boolean; api_key_set: boolean; signature_mode: string; variant_fields: string[]; variant_confirmed: boolean; mail_problem: string | null };
@@ -133,16 +133,19 @@ const dismiss = (i: Props['inbox'][number]) => {
 const mapping = ref<number | null>(null);
 const picked = ref<Suggestion | PickedProduct | null>(null);
 const mapForm = useForm({ product_id: null as number | null, product_unit_id: null as number | null, sync_enabled: false });
+// Starts on the product's default sale pack, and only if it is sellable: never the first pack in the list.
+const defaultPack = (units: { id: number; sellable: boolean; default_sale: boolean }[] | undefined) =>
+    units?.find((u) => u.default_sale && u.sellable)?.id ?? null;
 const startMap = (v: (typeof props.unmappedVariants)[number]) => {
     mapping.value = v.id;
     picked.value = v.suggestion;
     mapForm.product_id = v.suggestion?.id ?? null;
-    mapForm.product_unit_id = v.suggestion?.units.find((u) => u.sellable)?.id ?? null;
+    mapForm.product_unit_id = defaultPack(v.suggestion?.units);
 };
 const pick = (p: PickedProduct) => {
     picked.value = p;
     mapForm.product_id = p.id;
-    mapForm.product_unit_id = p.units.find((u) => u.sellable)?.id ?? null;
+    mapForm.product_unit_id = defaultPack(p.units);
 };
 const submitMap = () => {
     const v = props.unmappedVariants.find((x) => x.id === mapping.value);

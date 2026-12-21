@@ -76,7 +76,7 @@ class BarcodeCaptureTest extends TestCase
         $other = Product::factory()->create(['sku' => 'SOY-1', 'name' => 'Soy milk']);
         $other->units()->first()->barcodes()->create(['barcode' => self::GOOD, 'type' => 'ean13']);
 
-        $this->save(self::GOOD)->assertSessionHasErrors(['barcode' => 'This barcode is on SOY-1 Soy milk (Each).']);
+        $this->save(self::GOOD)->assertSessionHasErrors(['barcode' => 'This barcode is on SOY-1 Soy milk (Unit).']);
 
         $this->assertSame(1, Barcode::count());
     }

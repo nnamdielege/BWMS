@@ -108,11 +108,11 @@ Other inbound behaviour:
 | `GET /v1/products`: `categoryNames` | Range: the category with the most products, so "Juices" over "Noah's Juices" |
 
 **Checked on the live catalogue, 2026-11-06 (145 items):**
-- **`unit`, `uom`, `unitSize` and `packingUnit` are `unit` / 1 on every item**, so packs are read from the name ("… 330ml x 12", "(12x1lt)"). A numeric `unit` would be used first if one ever appears. Only an explicit quantity counts as sure. Anything else is "Check pack".
+- **`unit`, `uom`, `unitSize` and `packingUnit` are `unit` / 1 on every item**. The pack the name reads as ("… 330ml x 12", "(12x1lt)") is shown as a note only, never applied: a new product gets one "Unit" × 1 pack, which is what Ordermentum sells, and a new mapping on an existing product goes to its sellable default sale pack. A bigger pack is added only by hand.
 - **`barcode` is never a GTIN.** It's an internal `x` + 8 hex value on all 145, so it's ignored and reported in the summary.
 - `LOCSEL6` is on two active items, and `SPGWC1kg` on an active and a deactivated one.
 
-`php artisan products:import ordermentum --dry-run` prints the summary, with conflicts and checks listed (`--all` lists every row). Without `--dry-run` it needs `--yes`, and it applies no overwrites and leaves "Check pack" rows out: those need the preview screen.
+`php artisan products:import ordermentum --dry-run` prints the summary, with conflicts and checks listed (`--all` lists every row). Without `--dry-run` it needs `--yes`, and it applies no overwrites, adds no packs, and leaves conflicts out.
 
 ## Cutover
 

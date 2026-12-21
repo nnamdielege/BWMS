@@ -9,7 +9,6 @@ use App\Models\Location;
 use App\Models\Product;
 use App\Models\StockBalance;
 use App\Models\User;
-use App\Services\Catalogue\PackSetupService;
 use App\Support\DatabaseSafety;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
@@ -21,8 +20,8 @@ use Illuminate\Support\Str;
 /**
  * Local test data in one go (docs/TESTING.md). Rebuilds the development
  * database from the migrations and seeders, imports the real products,
- * suppliers and customers from the local legacy copy (bwms_legacy_prod), sets
- * default packs, adds pick bins and portal test listings, and posts a fake
+ * suppliers and customers from the local legacy copy (bwms_legacy_prod), keeps
+ * each product on its one "Unit" pack, adds pick bins and portal test listings, and posts a fake
  * opening stocktake. Your user accounts (passwords, 2FA, roles) are kept.
  *
  * Only for APP_ENV=local on a database listed in BWMS_DEV_RESET_DATABASES
@@ -51,7 +50,7 @@ class DevReset extends Command
 
     private const BATCH_ONLY = '/milk/i';
 
-    public function handle(PackSetupService $packs, LocalOrderFixtures $fixtures): int
+    public function handle(LocalOrderFixtures $fixtures): int
     {
         if ($reason = DatabaseSafety::devResetRefusal()) {
             $this->error("Refusing bwms:dev-reset. {$reason}");
@@ -83,8 +82,6 @@ class DevReset extends Command
             return self::FAILURE;
         }
 
-        $actor = User::role(Permissions::ROLE_WAREHOUSE_MANAGER)->first() ?? User::first();
-        $this->components->task('Default packs (case size from the product name)', fn () => $this->setPacks($packs, $actor));
         $this->components->task('Chilled and batch-tracked flags (test assumptions)', fn () => $this->setFlags());
         $this->components->task('Pick bins '.implode(', ', array_keys(self::BINS)), fn () => $this->addBins());
         $this->components->task('Portal test listings (portal product ID = 10000 + product ID)', fn () => $this->addPortalListings());
@@ -147,39 +144,6 @@ class DevReset extends Command
         }
 
         return $created;
-    }
-
-    private function setPacks(PackSetupService $packs, User $actor): void
-    {
-        $rows = [['sku', 'base_unit', 'pack_name', 'qty_per_pack', 'legacy_unit']];
-        foreach (PackSetupService::defaultPackProducts()->get() as $product) {
-            if ($size = $this->caseSize($product->name)) {
-                $rows[] = [$product->sku, 'each', 'Each', 1, ''];
-                $rows[] = [$product->sku, 'each', 'Case', $size, 'yes'];
-            }
-        }
-        if (count($rows) === 1) {
-            return;
-        }
-
-        $path = $this->writeCsv('packs.csv', $rows);
-        $preview = $packs->preview($path);
-        foreach ($preview['errors'] as $error) {
-            $this->warn("  pack setup: {$error}");
-        }
-        $packs->apply($preview['plans'], $actor);
-    }
-
-    /** "x 12", "12x260ml", "(500ml X 24)", "x6" -> case size; null when the name gives none. */
-    private function caseSize(string $name): ?int
-    {
-        if (preg_match('/\b(\d{1,2})\s*x\s*\d/i', $name, $m) || preg_match('/\bx\s*(\d{1,2})\b/i', $name, $m)) {
-            $size = (int) $m[1];
-
-            return $size >= 2 && $size <= 60 ? $size : null;
-        }
-
-        return null;
     }
 
     private function setFlags(): void

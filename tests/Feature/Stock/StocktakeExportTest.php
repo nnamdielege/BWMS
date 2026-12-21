@@ -126,7 +126,7 @@ class StocktakeExportTest extends TestCase
         $this->assertSame('MILK', $milk['SKU'], 'Z-01 is walked first');
         $this->assertSame(['Dairy', 'LOT7', '2026-12-01'], [$milk['Range'], $milk['Batch lot'], $milk['Best-before']]);
         $this->assertSame(['40', '36', '3 Carton'], [$milk['Snapshot (base)'], $milk['Counted (base)'], $milk['Counted (packs)']]);
-        $this->assertSame(['-4', '4 Each short'], [$milk['Variance (base)'], $milk['Variance (packs)']]);
+        $this->assertSame(['-4', '4 Unit short'], [$milk['Variance (base)'], $milk['Variance (packs)']]);
         $this->assertSame(['1.25', '-5'], [$milk['Unit cost'], $milk['Variance $ at cost']]);
         $this->assertSame($this->staff->name, $milk['Counted by']);
         $this->assertSame('2026-11-08 09:30', $milk['Counted at']);
@@ -170,7 +170,7 @@ class StocktakeExportTest extends TestCase
         $this->assertStringStartsWith("\u{FEFF}Stocktake,", $body);
         $rows = array_map('str_getcsv', explode("\n", trim(substr($body, 3))));
         $table = $this->table($rows);
-        $this->assertSame(['MILK', '36', '3 Carton', '-4', '4 Each short', '1.25', '-5'], [
+        $this->assertSame(['MILK', '36', '3 Carton', '-4', '4 Unit short', '1.25', '-5'], [
             $table[0]['SKU'], $table[0]['Counted (base)'], $table[0]['Counted (packs)'], $table[0]['Variance (base)'],
             $table[0]['Variance (packs)'], $table[0]['Unit cost'], $table[0]['Variance $ at cost'],
         ]);
@@ -196,7 +196,7 @@ class StocktakeExportTest extends TestCase
 
         $milk = $this->table($this->sheet($this->export($this->manager, 'results', 'xlsx')->getContent()))[0];
 
-        $this->assertSame('3 Carton + 1 Inner + 4 Each', $milk['Counted (packs)']);
+        $this->assertSame('3 Carton + 1 Inner + 4 Unit', $milk['Counted (packs)']);
         $this->assertSame('1 Inner over', $milk['Variance (packs)']);
     }
 

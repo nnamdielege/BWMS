@@ -13,7 +13,7 @@ type UnitInput = {
     id?: number;
     name: string;
     code: string | null;
-    base_qty: number;
+    base_qty: number | null;
     purchasable: boolean;
     sellable: boolean;
     default_purchase: boolean;
@@ -91,7 +91,7 @@ const form = useForm({
     is_stock_tracked: p?.is_stock_tracked ?? true,
     is_chilled: p?.is_chilled ?? false,
     units: (p?.units.map((u) => ({ ...u, barcodes: u.barcodes.map((b) => b.barcode) })) ?? [
-        { name: 'Each', code: null, base_qty: 1, purchasable: true, sellable: true, default_purchase: true, default_sale: true, barcodes: [] },
+        { name: 'Unit', code: null, base_qty: 1, purchasable: true, sellable: true, default_purchase: true, default_sale: true, barcodes: [] },
     ]) as UnitInput[],
 });
 
@@ -102,9 +102,9 @@ const addRange = () => {
 
 const addUnit = () =>
     form.units.push({
-        name: 'Carton',
+        name: '',
         code: null,
-        base_qty: 12,
+        base_qty: null, // typed by hand: no pack size is assumed
         purchasable: true,
         sellable: true,
         default_purchase: false,
@@ -118,13 +118,13 @@ const removeUnit = (i: number) => form.units.splice(i, 1);
 const salePack = computed(
     () =>
         form.units.find((u) => u.default_sale) ??
-        [...form.units].filter((u) => u.sellable).sort((a, b) => b.base_qty - a.base_qty)[0] ??
-        [...form.units].sort((a, b) => a.base_qty - b.base_qty)[0],
+        [...form.units].filter((u) => u.sellable).sort((a, b) => (b.base_qty ?? 0) - (a.base_qty ?? 0))[0] ??
+        [...form.units].sort((a, b) => (a.base_qty ?? 0) - (b.base_qty ?? 0))[0],
 );
 const salePackLabel = computed(() => {
     const u = salePack.value;
     if (!u || !u.name) return form.base_unit || 'unit';
-    return u.base_qty > 1 ? `${u.name} (${u.base_qty})` : u.name;
+    return (u.base_qty ?? 0) > 1 ? `${u.name} (${u.base_qty})` : u.name;
 });
 // Per base unit, read-only; only worth showing when the sale pack holds more than one. 4 places, trailing zeros past 2 dropped.
 const perUnit = computed(() => {

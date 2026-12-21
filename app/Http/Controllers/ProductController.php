@@ -75,6 +75,10 @@ class ProductController extends Controller
 
     public function edit(Product $product): Response
     {
+        if (! session()->has('warning') && ($warning = ProductService::listedPackWarning($product))) {
+            session()->now('warning', $warning);
+        }
+
         return Inertia::render('products/Form', [
             'product' => $product->load('units.barcodes'),
             'holdsStock' => StockBalance::where('product_id', $product->id)->where('on_hand', '!=', 0)->exists(),
@@ -90,7 +94,8 @@ class ProductController extends Controller
     {
         $this->products->save($product, $request->validated());
 
-        return back()->with('success', "Product {$product->sku} saved.");
+        return back()->with('success', "Product {$product->sku} saved.")
+            ->with('warning', ProductService::listedPackWarning($product));
     }
 
     /** Typeahead for order/PO line entry: active products with their pack sizes. */

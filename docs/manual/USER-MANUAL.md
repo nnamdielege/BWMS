@@ -519,8 +519,8 @@ Rows are grouped, each with its reason:
 | Group | Meaning |
 |---|---|
 | **Conflict** | Not imported. For example, the SKU is one product and the channel item is mapped to another. |
-| **New** | Creates the product, its packs and the mapping, and sets **Sold on**. |
-| **Update** | Fills fields that are empty in the WMS, and adds a missing pack, mapping or barcode. |
+| **New** | Creates the product with one pack, "Unit" × 1, which the channel sells, plus the mapping, and sets **Sold on**. A bigger pack is added only when you give one (pack name and size). |
+| **Update** | Fills fields that are empty in the WMS, and adds a missing mapping or barcode, or a pack you gave by hand. |
 | **Mapping only** | Adds a channel mapping to an existing product. |
 | **Skipped** | Nothing to do, deactivated at the source, or excluded by you. |
 
@@ -528,7 +528,7 @@ A product is matched by SKU, then by its channel mapping, then by barcode.
 
 **Change what happens**
 
-- **Amber rows say "Check pack".** The app couldn't read the pack for certain, so enter the pack name and size, or untick **Include**. **Accept suggested packs** fills in the rows where the name gives a single size, such as "Syrup 750ml" (Each × 1).
+- **Packs are never guessed from the name.** "Soda 330ml x 12" still comes in on one "Unit" pack, with a note saying what the name reads as. A new mapping on an existing product goes to its **default sale pack**, and is refused if that pack isn't sellable. To add a bigger pack, enter its name and size on the row (a size with no name is a conflict). **Accept suggested packs** fills in the rows where the name gives a single size, such as "Syrup 750ml" (Unit × 1).
 - **Overwrite** appears on a row whose WMS values differ from the source. Without the tick, the WMS keeps its name, pack and flags.
 - **Pack sizes never change.** With Overwrite ticked on a different pack size, the app adds the new pack and moves the channel listing to it. The old pack stays as it was.
 - **Apply to whole range** sets batch tracking on every row in a range at once, such as Kombucha, new and existing. It overwrites batch tracking only: a row's other differences keep their own Overwrite tick. Products with stock movements are skipped and listed, because batch tracking can't change once stock has moved.

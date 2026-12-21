@@ -84,7 +84,7 @@ class CostBackfillTest extends TestCase
         $content = $response->streamedContent();
 
         $this->assertStringStartsWith('sku,cost,pack,name,base_unit,available_packs', $content);
-        $this->assertStringContainsString('TPL-1,,,"Template Product",each,"Each; Carton (6)"', $content);
+        $this->assertStringContainsString('TPL-1,,,"Template Product",each,"Unit; Carton (6)"', $content);
     }
 
     public function test_read_only_cannot_change_costs()

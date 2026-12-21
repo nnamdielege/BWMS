@@ -118,6 +118,17 @@ class Product extends Model
         return $this->hasOne(ProductUnit::class)->where('is_base', true);
     }
 
+    /**
+     * The pack a new channel listing gets when no pack is chosen: the default sale pack,
+     * and only while it is sellable. Never found by name or guessed from a pack size.
+     */
+    public function defaultSellablePack(): ?ProductUnit
+    {
+        $unit = $this->units->firstWhere('default_sale', true);
+
+        return $unit?->sellable ? $unit : null;
+    }
+
     public function scopeSearch(Builder $query, ?string $term): Builder
     {
         if (! $term) {

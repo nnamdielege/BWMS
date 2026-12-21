@@ -29,8 +29,11 @@ final class PackParser
     /** The container the text names, if it names one. Otherwise liquids are bottles and the rest packs. */
     private const CONTAINERS = ['bottle', 'can', 'bar', 'bag', 'tub', 'tin', 'jar', 'pouch', 'sachet'];
 
-    /** No pack word in the text: the WMS's usual name for an outer. */
-    private const DEFAULT_OUTER = 'Case';
+    /** No pack word in the text: a neutral name for the outer it reads. Never "Case": that word only comes from the text. */
+    private const DEFAULT_OUTER = 'Pack';
+
+    /** A single: the name every product's x1 base pack has. */
+    private const SINGLE = 'Unit';
 
     /** @return Parsed */
     public function parse(string $text): array
@@ -70,7 +73,7 @@ final class PackParser
         $sizes = preg_match_all("/(?<![\d.]){$size}/i", $text, $found, PREG_SET_ORDER);
         if ($sizes === 1) {
             return $this->unsure('No pack quantity in the text. It may be a single.', [
-                'pack_name' => 'Each', 'pack_size' => 1, 'base_unit' => $this->baseUnit($text, $found[0][1], $found[0][2]),
+                'pack_name' => self::SINGLE, 'pack_size' => 1, 'base_unit' => $this->baseUnit($text, $found[0][1], $found[0][2]),
             ]);
         }
 
@@ -85,7 +88,7 @@ final class PackParser
         }
         $baseUnit = $this->baseUnit($text, $amount, $unit);
         if ($qty === 1) {
-            return $this->known('Each', 1, $baseUnit);
+            return $this->known(self::SINGLE, 1, $baseUnit);
         }
         $words = implode('|', array_keys(self::PACK_WORDS));
 

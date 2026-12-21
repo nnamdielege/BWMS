@@ -114,9 +114,11 @@ class MapPortalProducts extends Command
         }
         $unit = $packQty !== ''
             ? $product->units->firstWhere('base_qty', (int) $packQty)
-            : ($product->units->firstWhere('default_sale', true) ?? $product->units->firstWhere('base_qty', 1));
+            : $product->defaultSellablePack();
         if (! $unit || ! $unit->sellable) {
-            return "{$sku}: no sellable pack".($packQty !== '' ? " of {$packQty}" : '').'.';
+            return $packQty !== ''
+                ? "{$sku}: no sellable pack of {$packQty}."
+                : "{$sku}: its default sale pack isn't sellable. Give pack_qty, or fix the product's packs first.";
         }
         if (ChannelListing::where('channel', 'portal')->where('product_id', $product->id)->where('product_unit_id', $unit->id)->exists()) {
             return "{$sku} ({$unit->name}) is already mapped to another portal product.";

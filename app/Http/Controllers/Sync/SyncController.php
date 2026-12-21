@@ -39,7 +39,7 @@ class SyncController extends Controller
         $listings = ChannelListing::where('channel', self::CHANNEL);
         $unmappedVariants = ChannelUnmappedVariant::whereNull('resolved_at')->orderByDesc('last_seen_at')->limit(100)->get();
         $suggestions = Product::whereIn('sku', $unmappedVariants->pluck('external_sku')->filter()->map(fn ($s) => strtoupper($s)))
-            ->with('units:id,product_id,name,base_qty,sellable')->get(['id', 'sku', 'name'])->keyBy('sku');
+            ->with('units:id,product_id,name,base_qty,sellable,default_sale')->get(['id', 'sku', 'name'])->keyBy('sku');
 
         return Inertia::render('sync/Index', [
             'switches' => [
@@ -181,11 +181,18 @@ class SyncController extends Controller
     {
         $data = $request->validate([
             'product_id' => ['required', 'integer', 'exists:products,id'],
-            'product_unit_id' => ['required', 'integer'],
+            'product_unit_id' => ['nullable', 'integer'], // none: the product's default sale pack
             'sync_enabled' => ['boolean'],
         ]);
-        $product = Product::findOrFail($data['product_id']);
-        $unit = $product->units()->whereKey($data['product_unit_id'])->first();
+        $product = Product::with('units')->findOrFail($data['product_id']);
+        if (blank($data['product_unit_id'] ?? null)) {
+            $unit = $product->defaultSellablePack();
+            if (! $unit) {
+                throw ValidationException::withMessages(['product_unit_id' => "{$product->sku}'s default sale pack isn't sellable. Choose a sellable pack size, or fix the product's packs first."]);
+            }
+        } else {
+            $unit = $product->units->firstWhere('id', (int) $data['product_unit_id']);
+        }
         if (! $unit || ! $unit->sellable) {
             throw ValidationException::withMessages(['product_unit_id' => 'Choose a sellable pack size of this product.']);
         }

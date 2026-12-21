@@ -36,6 +36,9 @@ class ProductImportPlanner
 
     private const VALID_SKU = '/^[A-Z0-9][A-Z0-9._\-\/]*$/';
 
+    /** The name of a new product's ×1 base pack. Only ever written, never looked up. */
+    public const BASE_PACK = 'Unit';
+
     public function __construct(private PackParser $packs) {}
 
     /**
@@ -109,7 +112,8 @@ class ProductImportPlanner
             $sku = $this->normaliseSku($item['sku']);
             foreach ($item['external'] as $channel => $external) {
                 $byId[$channel.'|'.$external['variant_id']][] = $item['key'];
-                $size = $edit['pack_size'] ?? $item['pack_size'] ?? $this->packs->parse($item['pack_text'] ?? '')['pack_size'];
+                // No pack given: the listing goes to the default sale pack (new products: their Unit).
+                $size = ($edit['pack_size'] ?? null) ?: ($item['pack_size'] ?? null) ?: 'default';
                 $bySkuPack[$channel.'|'.$sku.'|'.$size][] = $item['key'];
             }
             if ($item['barcode'] && $sku !== '') {
@@ -231,7 +235,7 @@ class ProductImportPlanner
             } else {
                 $this->newProduct($row, $item, $edit, $pack, $toMap, $sku, $conflicts, $notes);
                 if ($included && $conflicts === []) {
-                    $pending[$sku] = ['label' => $this->label($item), 'packs' => $pack['size'] ? [$pack['size'] => true] : []];
+                    $pending[$sku] = ['label' => $this->label($item), 'packs' => [1 => true] + ($pack['size'] ? [$pack['size'] => true] : [])];
                 }
             }
         } elseif ($conflicts === []) {
@@ -256,11 +260,19 @@ class ProductImportPlanner
         if ($item['name'] === '') {
             $conflicts[] = 'A new product needs a name.';
         }
+        $this->checkGivenPackName($pack, $conflicts, new: true);
         if ($conflicts !== []) {
             return;
         }
 
-        $row['check_pack'] = ! $pack['size'];
+        // A new product always starts on one ×1 "Unit" pack, which the channel sells. Another pack only when given by hand.
+        $row['check_pack'] = false;
+        if (! $pack['size']) {
+            if (($pack['read']['size'] ?? 1) > 1) {
+                $notes[] = 'The name reads as '.$this->packLabel($pack['read']).'. Only the Unit pack is made, and the channel sells that. If there really is a bigger pack, give it here or add it on the product.';
+            }
+            $pack = ['name' => self::BASE_PACK, 'size' => 1] + $pack;
+        }
         $sold = [];
         foreach (self::CHANNELS as $channel => $label) {
             $sold[$channel] = (bool) ($row["sell_{$channel}"]);
@@ -269,11 +281,11 @@ class ProductImportPlanner
             }
         }
         $row['group'] = 'new';
-        $row['changes'][] = 'New product'.($pack['size'] ? ': '.$this->packLabel($pack) : '');
+        $row['changes'][] = 'New product: '.$this->packLabel($pack);
         $row['changes'] = [...$row['changes'], ...array_map(fn ($c) => self::CHANNELS[$c].' mapping', array_keys($toMap))];
         $row['actions'] = [
             'create' => [
-                'sku' => $sku, 'name' => $item['name'], 'base_unit' => mb_substr($pack['base_unit'] ?? 'each', 0, 32),
+                'sku' => $sku, 'name' => $item['name'], 'base_unit' => mb_substr($pack['base_unit'] ?? 'unit', 0, 32),
                 'is_batch_tracked' => (bool) ($edit['batch_tracked'] ?? $item['batch_tracked'] ?? false),
                 'shelf_life_days' => $item['shelf_life_days'], 'sell_price' => $item['price'],
                 'is_active' => $item['active'] !== false, 'sell_channels' => $this->sellChannels($sold),
@@ -285,7 +297,7 @@ class ProductImportPlanner
     /** A later row of an SKU this import is about to create. Only preview needs this: at apply it is an existing product. */
     private function sameAsEarlierRow(array &$row, array &$earlier, array $pack, array $toMap, string $sku): void
     {
-        $row['check_pack'] = ! $pack['size'] && $toMap !== [];
+        $row['check_pack'] = false; // no pack given: it maps to the earlier row's default sale pack
         $row['group'] = 'mapping';
         $row['changes'] = array_map(fn ($c) => self::CHANNELS[$c].' mapping', array_keys($toMap));
         if ($pack['size'] && ! isset($earlier['packs'][$pack['size']])) {
@@ -312,13 +324,28 @@ class ProductImportPlanner
             // "Unit" stands for the channel's sell unit here. A ×12 pack on top would mean twelve cartons,
             // and turning it into a real pack moves cost and PO lines, which is Pack setup's job.
             $target = $units->first();
-            if ($pack['size'] > 1) {
-                $notes[] = 'Still on the default Unit pack, so no pack is added. Set it up on Pack setup: this reads as '.$this->packLabel($pack).'.';
+            if (($pack['size'] ?? $pack['read']['size'] ?? 1) > 1) {
+                $notes[] = 'Still on the default Unit pack, so no pack is added. Set it up on Pack setup: this reads as '.$this->packLabel($pack['size'] ? $pack : $pack['read']).'.';
             }
-        } elseif ($pack['size']) {
+        } elseif (! $pack['size']) {
+            // No pack given by hand: the default sale pack, whatever the name reads as. mappings() refuses it if it isn't sellable.
+            $target = $units->firstWhere('default_sale', true);
+            if (! $target && $toMap !== []) {
+                $conflicts[] = "{$product->sku} has no default sale pack. Give the pack here, or set a default sale pack on the product.";
+
+                return;
+            }
+            if ($target && $toMap !== [] && $pack['read'] && $pack['read']['size'] !== $target->base_qty) {
+                $notes[] = "Maps to the default sale pack ({$target->name} ×{$target->base_qty}). The name reads as ".$this->packLabel($pack['read']).': give the pack here if the channel sells that.';
+            }
+        } else {
             $target = $units->firstWhere('base_qty', $pack['size']);
             $elsewhere = collect($mapped)->reject(fn (ChannelListing $l) => $units->firstWhere('id', $l->product_unit_id)?->base_qty === $pack['size']);
             if (! $target) {
+                $this->checkGivenPackName($pack, $conflicts);
+                if ($conflicts !== []) {
+                    return;
+                }
                 $clash = $units->first(fn (ProductUnit $u) => mb_strtolower($u->name) === mb_strtolower($pack['name']));
                 if ($clash) {
                     $conflicts[] = "This product's {$clash->name} pack is ×{$clash->base_qty}, and the source says ×{$pack['size']}. Pack sizes can't change: give it another pack name here to add it as a new pack.";
@@ -334,8 +361,6 @@ class ProductImportPlanner
                     $actions['repoint'][] = ['listing_id' => $listing->id, 'channel' => $listing->channel];
                 }
             }
-        } elseif ($toMap !== []) {
-            $row['check_pack'] = true; // which pack a new mapping sells is never assumed
         }
 
         if ($addPack) {
@@ -481,18 +506,29 @@ class ProductImportPlanner
         $row['reason'] = $reason;
     }
 
-    /** @return array{name: ?string, size: ?int, base_unit: ?string, why: ?string, suggested: ?array} */
+    /**
+     * The pack given by hand: an edit in the preview, or the file's pack_name / pack_size
+     * columns. Only that pack is ever added or mapped to. What the item's name reads as
+     * (`read`) is shown, never applied: without a pack given, a new product gets its one
+     * ×1 "Unit" pack and a mapping goes to the product's default sale pack.
+     *
+     * @return array{name: ?string, size: ?int, base_unit: ?string, why: ?string, suggested: ?array, read: ?array{name: string, size: int}}
+     */
     private function pack(array $item, array $edit): array
     {
         $parsed = $this->packs->parse((string) $item['pack_text']);
-        $size = $edit['pack_size'] ?? $item['pack_size'] ?? $parsed['pack_size'];
-        $name = ($edit['pack_name'] ?? null) ?: ($item['pack_name'] ?? null) ?: $parsed['pack_name'];
-        if ($size && ! $name) {
-            $name = $size > 1 ? 'Case' : 'Each';
-        }
-        $baseUnit = ($edit['base_unit'] ?? null) ?: ($item['base_unit'] ?? null) ?: $parsed['base_unit'] ?: ($parsed['suggested']['base_unit'] ?? null);
+        $size = ($edit['pack_size'] ?? null) ?: ($item['pack_size'] ?? null);
+        $size = $size ? (int) $size : null;
+        $name = ($edit['pack_name'] ?? null) ?: ($item['pack_name'] ?? null) ?: ($size === 1 ? self::BASE_PACK : null);
+        $given = ($edit['base_unit'] ?? null) ?: ($item['base_unit'] ?? null);
+        $baseUnit = $given ?: match (true) {
+            // The name says what one ×1 is only when it reads as a single.
+            $size === null => $parsed['sure'] && $parsed['pack_size'] === 1 ? $parsed['base_unit'] : null,
+            default => $parsed['base_unit'] ?: ($parsed['suggested']['base_unit'] ?? null),
+        };
+        $read = $parsed['sure'] ? ['name' => $parsed['pack_name'], 'size' => $parsed['pack_size']] : null;
 
-        return ['name' => $size ? $name : null, 'size' => $size ? (int) $size : null, 'base_unit' => $baseUnit, 'why' => $parsed['why'], 'suggested' => $parsed['suggested']];
+        return ['name' => $size ? $name : null, 'size' => $size, 'base_unit' => $baseUnit, 'why' => $parsed['why'], 'suggested' => $parsed['suggested'], 'read' => $read];
     }
 
     /** The edit, else the source, else null for no opinion. */
@@ -531,6 +567,19 @@ class ProductImportPlanner
     private function squash(string $text): string
     {
         return mb_strtolower(trim(preg_replace('/\s+/', ' ', $text)));
+    }
+
+    /** A pack given by hand that would be added needs its own name: none is assumed, and "Unit" is the ×1 pack's. */
+    private function checkGivenPackName(array $pack, array &$conflicts, bool $new = false): void
+    {
+        if (($pack['size'] ?? 0) <= 1) {
+            return;
+        }
+        if (! $pack['name']) {
+            $conflicts[] = "Give the ×{$pack['size']} pack a name (pack_name): no pack name is assumed.";
+        } elseif ($new && mb_strtolower(trim($pack['name'])) === mb_strtolower(self::BASE_PACK)) {
+            $conflicts[] = '"'.self::BASE_PACK."\" is the ×1 pack's name. Give the ×{$pack['size']} pack another name.";
+        }
     }
 
     private function packLabel(array $pack): string
