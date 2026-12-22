@@ -19,4 +19,10 @@ enum OrderStatus: string
     {
         return in_array($this, [self::Open, self::Picking, self::PartiallyDispatched], true);
     }
+
+    /** @return list<string> the values of the active statuses, for whereIn() */
+    public static function activeValues(): array
+    {
+        return array_values(array_map(fn (self $s) => $s->value, array_filter(self::cases(), fn (self $s) => $s->isActive())));
+    }
 }

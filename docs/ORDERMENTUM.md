@@ -37,7 +37,7 @@ Writes were tested live on 2026-10-27 (`om:probe write-test`): PUT with both hea
 **Orders become reservations only**
 - Ordermentum has already taken the stock off its own count at placement. BWMS records the order as a **reservation** and never deducts in Ordermentum again.
 - The next push sends BWMS's absolute figure (available − safety buffer), which then matches Ordermentum's decremented count.
-- Orders are still always accepted (D-3) as a safety net for sync lag. One that exceeds BWMS stock is flagged oversold.
+- Orders are still always accepted (D-3) as a safety net for sync lag. When one exceeds BWMS stock, the orders left short are flagged oversold: by delivery date, so possibly an older order for a later day (USER-MANUAL 9.5).
 
 **Order processing comes before stock pushes**
 - Stock changes only flag listings (`push_requested_at`) and queue one debounced run of `PushOrdermentumStock`.

@@ -124,7 +124,7 @@ const submit = () =>
 
             <label class="flex items-center gap-2 text-sm">
                 <input type="checkbox" v-model="form.allow_backorder" />
-                Accept even if not enough stock is available (order is flagged oversold for follow-up)
+                Accept even if not enough stock is available (orders left short are flagged for follow-up)
             </label>
             <div class="grid max-w-3xl gap-1"><Label>Notes</Label><textarea v-model="form.notes" rows="2" class="rounded-md border bg-background p-2 text-sm" /></div>
 

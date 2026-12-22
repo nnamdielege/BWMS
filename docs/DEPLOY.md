@@ -46,7 +46,7 @@ and binary logging is enabled`).
       php artisan bwms:check-triggers      # MUST print OK; abort the deploy if it fails
       php artisan stock:verify             # balances = ledger
       php artisan bwms:check-timestamps    # read-only: rows overwritten by ON UPDATE before 2026_11_08_090000
-      php artisan orders:recheck-oversold --dry-run   # once: stale oversold flags; run without --dry-run to clear them
+      php artisan orders:recheck-oversold --dry-run   # review: "would flag" = open orders short but unflagged, "would clear" = flags stock now covers; then run it without --dry-run (it also runs daily at 00:05)
       php artisan orders:close-historical --before=2026-11-06 --dry-run   # once: pre-go-live Ordermentum orders imported in error (ORDERMENTUM.md)
       php artisan config:cache && php artisan route:cache && php artisan view:cache
       php artisan queue:restart
@@ -57,7 +57,8 @@ and binary logging is enabled`).
 ## 3. Processes
 
 - [ ] Cron: `* * * * * cd /var/www/bwms && php artisan schedule:run >> /dev/null 2>&1`
-      (runs `bwms:check-triggers` 02:10 and `stock:verify` 02:15 Brisbane time daily).
+      (runs, Brisbane time daily: `orders:recheck-oversold` 00:05, which flags open orders short
+      after a batch expired overnight; `bwms:check-triggers` 02:10; `stock:verify` 02:15).
 - [ ] Supervisor queue worker. `retry_after` (config/queue.php) must stay greater
       than every job's `$timeout`:
       ```ini

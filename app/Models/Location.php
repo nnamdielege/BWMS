@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Events\OversoldRecheckRequested;
 use App\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -35,6 +36,16 @@ class Location extends Model
         static::created(function (self $location) {
             if ($location->type === self::TYPE_BIN && ! $location->barcode) {
                 $location->forceFill(['barcode' => self::barcodeFor($location->id)])->saveQuietly();
+            }
+        });
+
+        // A bin going in or out of selling changes what open orders can be given: recheck their flags.
+        static::updated(function (self $location) {
+            if ($location->type === self::TYPE_BIN && $location->wasChanged(['is_sellable', 'is_quarantine', 'is_active'])) {
+                $productIds = StockBalance::where('location_id', $location->id)->where('on_hand', '!=', 0)->distinct()->pluck('product_id')->map(fn ($id) => (int) $id)->all();
+                if ($productIds !== []) {
+                    OversoldRecheckRequested::dispatch($productIds, 'bin_settings_changed');
+                }
             }
         });
     }

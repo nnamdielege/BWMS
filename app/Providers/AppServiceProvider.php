@@ -39,6 +39,6 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // D-3 alert. The dashboard lists flagged orders; email/Slack alerts are Phase 2 (B6).
-        Event::listen(OrderOversold::class, fn (OrderOversold $e) => Log::warning('Order accepted beyond available stock', ['order_id' => $e->orderId, 'skus' => $e->skus]));
+        Event::listen(OrderOversold::class, fn (OrderOversold $e) => Log::warning('Order short of stock', ['order_id' => $e->orderId, 'skus' => $e->skus]));
     }
 }

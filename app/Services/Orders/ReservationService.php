@@ -2,14 +2,12 @@
 
 namespace App\Services\Orders;
 
-use App\Events\OrderOversold;
 use App\Events\StockChanged;
 use App\Models\Order;
 use App\Models\OrderLine;
 use App\Models\Product;
 use App\Models\Reservation;
 use App\Services\Orders\Exceptions\InsufficientAvailability;
-use App\Support\Audit;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -24,15 +22,17 @@ use Illuminate\Support\Facades\DB;
  * so concurrent orders cannot both take the last unit. Lock order everywhere:
  * products, then stock balances. When $allowOversell is false a shortfall throws and
  * nothing is reserved (all-or-nothing). When true (Ordermentum, D-3) the
- * reservation is made anyway and the order is flagged oversold.
+ * reservation is made anyway and OversoldCheck flags whichever orders end
+ * up short (by delivery date, so not always this one).
  */
 class ReservationService
 {
     public function __construct(private AvailabilityService $availability, private OversoldCheck $oversold) {}
 
-    public function syncOrder(Order $order, bool $allowOversell): void
+    /** @return bool whether it reserved beyond what was available */
+    public function syncOrder(Order $order, bool $allowOversell): bool
     {
-        DB::transaction(function () use ($order, $allowOversell) {
+        return DB::transaction(function () use ($order, $allowOversell) {
             $order->loadMissing('site');
             $lines = $order->lines()->with(['reservation', 'product'])->get();
 
@@ -85,17 +85,19 @@ class ReservationService
                 $changed[] = $d['line']->product_id;
             }
 
-            if ($oversoldProducts !== []) {
-                $order->forceFill(['oversold' => true, 'oversold_at' => $order->oversold_at ?? now()])->save();
-                Audit::record('order_oversold', $order, meta: ['skus' => $oversoldProducts, 'channel' => $order->channel->value]);
-                OrderOversold::dispatch($order->id, $oversoldProducts);
-                // Which lines, and by how much. Other orders' lines follow via StockChanged.
-                $this->oversold->refresh($order, 'oversold');
+            // Reserved beyond what's available: who is short goes by delivery date, so it may be an
+            // older order with a later date, not this one. This order is settled here once it has its
+            // date (a new order gets it next: OrderService settles it then); the rest follow after
+            // commit, via StockChanged.
+            if ($oversoldProducts !== [] && $order->delivery_date !== null) {
+                $this->oversold->settle($order, 'order_reserved');
             }
 
             if ($changed !== []) {
                 StockChanged::dispatch(array_values(array_unique($changed)));
             }
+
+            return $oversoldProducts !== [];
         });
     }
 }

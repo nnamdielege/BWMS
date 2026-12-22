@@ -10,6 +10,10 @@ $tz = config('bwms.business_timezone');
 // NFR-9: the balance projection must equal the ledger.
 Schedule::command('stock:verify')->dailyAt('02:15')->timezone($tz)->withoutOverlapping();
 
+// Oversold flags follow stock changes as they happen; a batch expiring overnight fires no
+// change, so recheck every open order just after midnight.
+Schedule::command('orders:recheck-oversold')->dailyAt('00:05')->timezone($tz)->withoutOverlapping();
+
 // NFR-9: the ledger must stay append-only at the database level.
 Schedule::command('bwms:check-triggers')->dailyAt('02:10')->timezone($tz);
 

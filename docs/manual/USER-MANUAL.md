@@ -336,7 +336,7 @@ The dashboard is the first page after you log in. Each tile shows only if your r
 | **Overdue purchase orders** | POs sent (or partly received) whose "Required by" date has passed. Red when above 0. | Chase the supplier, receive what arrived, or close the PO short ([6.5](#65-close-short-or-cancel)). |
 | **Sync failures (last 24 h)** | Ordermentum and portal stock pushes or order fetches that failed in the last 24 hours. Red when above 0. Shown if you can see the Sync screen. | Click it to open **Sync** and check **Push failures** and **Inbound events** ([12](#12-sync-screen-ordermentum-and-portal)). |
 | **Stock lines awaiting put-away** | Stock sitting in a receiving bin that isn't sellable. Only shows if your site receives into such a bin. | Move it to a sellable bin ([7.4](#74-move-stock-between-bins)). |
-| **Orders needing attention** | **Oversold:** accepted beyond available stock. **Review:** the channel changed the order while it was being picked. | Open the order and decide ([9.5](#95-oversold-and-review-flags)). |
+| **Orders needing attention** | **Oversold:** not enough stock for the order. **Review:** the channel changed the order while it was being picked. | Open the order and decide ([9.5](#95-oversold-and-review-flags)). |
 | **Bins to count** | Count tasks: a bin went below zero at dispatch, or a picker reported a short pick. "Times" counts how often it was raised. | Managers: **Start count** or **Dismiss** ([8.4](#84-count-tasks)). |
 | **Will run out before their next delivery** | Products whose stock won't last until a delivery ordered today could arrive, at the rate they're selling. Red when above 0. | Click it to open **Reorder suggestions** filtered to those products, and order them ([6.6](#66-suggested-pos-and-reorder-suggestions)). |
 | **Expiring within 14 days** | Batches in sellable bins whose best-before is within the next 14 days (a setting), or has passed. The small print says how many won't sell in time. Amber when any won't. | Click it to open **Expiring soon** ([7.7](#77-expiring-soon)): push them, or move what can't sell to quarantine. |
@@ -1080,9 +1080,9 @@ Count tasks show on the dashboard under **Bins to count** ([3](#3-dashboard)). M
 
 | Channel | How it arrives | If there isn't enough stock |
 |---|---|---|
-| **Ordermentum** | Automatically, when Ordermentum order ingestion is switched on. Ordermentum has already taken the stock off its own count. | Always accepted, and flagged **oversold** if beyond available stock. |
+| **Ordermentum** | Automatically, when Ordermentum order ingestion is switched on. Ordermentum has already taken the stock off its own count. | Always accepted. If that leaves orders short, they're flagged **oversold** ([9.5](#95-oversold-and-review-flags)): not always this one. |
 | **Portal** | Automatically, when a café checks out on the portal (if the portal link is switched on). | Refused. The portal shows the café what's available. |
-| **Manual** | Created here by a manager or admin. | Refused, unless you tick **Accept even if not enough stock is available**. It's then flagged oversold. |
+| **Manual** | Created here by a manager or admin. | Refused, unless you tick **Accept even if not enough stock is available**. The orders left short are then flagged oversold. |
 
 ![An Ordermentum order](img/72-order-ordermentum.png)
 
@@ -1104,7 +1104,7 @@ For managers and admins.
 3. Check the **Delivery date**. It's required, and fills in with the next delivery day for the customer's area once you choose the customer.
 4. Choose **If short at picking**: **Backorder the rest** or **Cancel the rest**.
 5. Search for each product and add it. Choose the pack, quantity and unit price.
-6. Tick **Accept even if not enough stock is available** only if you want the order anyway. It will be flagged oversold.
+6. Tick **Accept even if not enough stock is available** only if you want the order anyway. The orders left short are flagged oversold: this one, or an older one with a later delivery date.
 7. Click **Create order & reserve stock**.
 
 ![New order](img/73-order-new.png)
@@ -1122,16 +1122,18 @@ Order statuses: **Open** (reserved, waiting) → **Picking** (on a pick list) �
 
 ![Oversold order](img/71-order-oversold.png)
 
-- **Oversold:** the order was accepted beyond available stock. Each short line has an **OVERSOLD** badge and says how much it's short, for example "short 1 Case". On that line, managers can:
+- **Oversold:** there isn't enough stock for this order. The banner says **Not enough stock for this order**. It can be short from the start, or become short later: a stocktake or adjustment finds less, stock is written off, a batch passes its best-before, a bin is taken out of selling, or another order takes the stock first. Each short line has an **OVERSOLD** badge and says how much it's short, for example "short 1 Case". On that line, managers can:
   - **Substitute…** another product for what's short ([9.5b](#95b-substitutions)),
   - **Cancel line qty**: cancel part of the line, with a reason (for example "customer declined"). The stock is released,
   - **View stock** for the product,
   - or contact the customer and leave it to be backordered.
 
-  The flags come off by themselves, line by line, with an entry in the audit log, once stock covers them: after a delivery is received, an adjustment, a posted stocktake, or another order is cancelled, reduced or substituted. When stock is short, the oldest orders are covered first. The order's flag comes off when no line is short.
+  **Who is short.** Stock already on an open pick list belongs to that order. The rest goes by delivery date, earliest first, then to the oldest order. Orders with no delivery date come last. So when there isn't enough, the orders with the latest delivery date are flagged, newest first. A new order can make an older one short if the new one is for an earlier day. Changing a delivery date, or creating or cancelling a pick list, can move the flag to another order. The pick queue works the same way, so an order flagged short is the one waiting for stock there. A line in Cases counts only whole Cases in each bin, as the pick list does, so it can be short while the total looks enough.
+
+  Flags are set and cleared by themselves, line by line, with an entry in the audit log, whenever stock changes (a delivery received, an adjustment, a write-off, a posted stocktake, another order placed, cancelled, reduced or substituted), when a pick list is created or cancelled, when a delivery date or run changes, and when a bin's **Sellable**, **Quarantine** or **Active** setting changes. Batches that expire overnight are caught by a recheck at 00:05 each day. The order's flag comes off when no line is short. A dispatched or cancelled order is never shown as oversold.
 - **Review:** the order page says why. For example, the channel changed the order while it was being picked, it was reduced below what was already dispatched, or its delivery date needs a look ([11.1](#111-how-an-order-gets-its-run)).
 
-When it's dealt with, click **Mark flags handled**.
+When it's dealt with, click **Mark flags handled**. This is recorded in the audit log with how short each line was. A handled line shows "Short …, marked handled" and isn't flagged again unless the shortage grows beyond that. Once stock covers the line, that's forgotten, and any later shortage is flagged again.
 
 ### 9.5a Orders held for payment
 

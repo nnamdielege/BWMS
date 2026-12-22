@@ -21,6 +21,7 @@ class OrderLine extends Model
             'qty_cancelled_base' => 'integer',
             'qty_substituted_base' => 'integer',
             'oversold_base' => 'integer',
+            'oversold_handled_base' => 'integer',
             'unit_price' => 'decimal:4',
         ];
     }

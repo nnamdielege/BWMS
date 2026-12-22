@@ -23,11 +23,11 @@ use Illuminate\Support\Facades\DB;
 
 class OrderService
 {
-    public function __construct(private ReservationService $reservations, private DeliveryScheduler $scheduler) {}
+    public function __construct(private ReservationService $reservations, private DeliveryScheduler $scheduler, private OversoldCheck $oversold) {}
 
     /**
      * Manual order. Blocked when stock is short unless $allowBackorder
-     * (then reserved anyway and flagged oversold for follow-up).
+     * (then reserved anyway, and the orders left short are flagged for follow-up).
      *
      * @param  array{customer_id:int, site_id:int, requested_delivery_date?:?string, notes?:?string, short_ship_policy?:string,
      *               lines: list<array{product_id:int, product_unit_id:int, qty:int, unit_price?:?string}>}  $data
@@ -39,8 +39,12 @@ class OrderService
             $order->fill(collect($data)->only(['customer_id', 'requested_delivery_date', 'notes', 'short_ship_policy'])->all())->save();
             $this->writeLines($order, array_map(fn ($l, $i) => $l + ['line_ref' => (string) ($i + 1)], $data['lines'], array_keys($data['lines'])));
 
-            $this->reservations->syncOrder($order, $allowBackorder);
+            $short = $this->reservations->syncOrder($order, $allowBackorder);
             $this->scheduler->assign($order->refresh());
+            if ($short) {
+                // Now it has its delivery date: who is short goes by it.
+                $this->oversold->settle($order, 'order_reserved');
+            }
 
             return $order->refresh();
         });
@@ -120,8 +124,12 @@ class OrderService
             $order->save();
         }
 
-        $this->reservations->syncOrder($order->refresh(), $data->channel->alwaysAccept());
+        $short = $this->reservations->syncOrder($order->refresh(), $data->channel->alwaysAccept());
         $this->scheduler->assign($order->refresh(), $dateChanged);
+        if ($short) {
+            // Now it has its delivery date: who is short goes by it.
+            $this->oversold->settle($order, 'order_reserved');
+        }
 
         return $order->refresh();
     }

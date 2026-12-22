@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\OrderChannel;
 use App\Enums\OrderStatus;
+use App\Events\OversoldRecheckRequested;
 use App\Models\Concerns\Auditable;
 use App\Support\BusinessDate;
 use Illuminate\Database\Eloquent\Model;
@@ -15,6 +16,19 @@ class Order extends Model
     use Auditable;
 
     protected $fillable = ['customer_id', 'site_id', 'requested_delivery_date', 'notes', 'short_ship_policy'];
+
+    /** Who is short goes by delivery date (StockQueue), so a new date or run rechecks the flags. */
+    protected static function booted(): void
+    {
+        static::updated(function (self $order) {
+            if ($order->status->isActive() && $order->wasChanged(['delivery_date', 'delivery_run_id'])) {
+                $productIds = Reservation::whereIn('order_line_id', $order->lines()->select('id'))->where('qty_base', '>', 0)->distinct()->pluck('product_id')->map(fn ($id) => (int) $id)->all();
+                if ($productIds !== []) {
+                    OversoldRecheckRequested::dispatch($productIds, 'delivery_date_changed');
+                }
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -122,6 +136,20 @@ class Order extends Model
     public function lines(): HasMany
     {
         return $this->hasMany(OrderLine::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    /**
+     * Short of stock now: flagged and still open. A dispatched or cancelled order keeps
+     * oversold (with oversold_at and its audit entries) as history, but isn't shown as short.
+     */
+    public function isOversoldNow(): bool
+    {
+        return $this->oversold && $this->status->isActive();
+    }
+
+    public function scopeOversoldNow($query)
+    {
+        return $query->where('oversold', true)->whereIn('status', OrderStatus::activeValues());
     }
 
     /** Lines short of stock (OversoldCheck keeps oversold_base). */

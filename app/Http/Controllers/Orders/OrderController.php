@@ -14,6 +14,7 @@ use App\Models\OrderLine;
 use App\Models\OrderSubstitution;
 use App\Services\Delivery\DeliveryScheduler;
 use App\Services\Orders\OrderService;
+use App\Services\Orders\OversoldCheck;
 use App\Services\Orders\PickPackService;
 use App\Services\Orders\SubstitutionService;
 use App\Services\Stock\Exceptions\StockException;
@@ -49,7 +50,7 @@ class OrderController extends Controller
             ->when($filters['q'] ?? null, fn ($q, $t) => $q->where(fn ($w) => $w->where('number', 'like', "%{$t}%")->orWhere('external_ref', 'like', "%{$t}%")))
             ->when($filters['channel'] ?? null, fn ($q, $c) => $q->where('channel', $c))
             ->when($filters['delivery_date'] ?? null, fn ($q, $d) => $q->whereDate('delivery_date', $d))
-            ->when(($filters['flag'] ?? null) === 'oversold', fn ($q) => $q->where('oversold', true))
+            ->when(($filters['flag'] ?? null) === 'oversold', fn ($q) => $q->oversoldNow())
             ->when(($filters['flag'] ?? null) === 'review', fn ($q) => $q->where('needs_review', true))
             ->when($status === 'active', fn ($q) => $q->whereIn('status', ['open', 'picking', 'partially_dispatched']))
             ->when(! in_array($status, ['active', 'all'], true), fn ($q) => $q->where('status', $status))
@@ -60,7 +61,7 @@ class OrderController extends Controller
                 'id' => $o->id, 'number' => $o->number, 'channel' => $o->channel->value, 'external_ref' => $o->external_ref,
                 'customer' => $o->customer?->name, 'site' => $o->site->name, 'site_id' => $o->site_id,
                 'status' => $o->status->value, 'status_label' => $o->status->label(),
-                'oversold' => $o->oversold, 'oversold_skus' => $o->oversoldSkus(), 'needs_review' => $o->needs_review,
+                'oversold' => $o->isOversoldNow(), 'oversold_skus' => $o->oversoldSkus(), 'needs_review' => $o->needs_review,
                 'delivery_date' => $o->delivery_date?->toDateString(),
                 'moved_from' => $o->original_delivery_date?->toDateString(),
                 'delivery' => $o->deliverySummary($o->deliveryRun?->area),
@@ -133,6 +134,8 @@ class OrderController extends Controller
         return Inertia::render('orders/Show', [
             'order' => [
                 ...$order->only(['id', 'number', 'external_ref', 'external_version', 'oversold', 'needs_review', 'short_ship_policy', 'notes', 'cancel_reason']),
+                // A closed order keeps its flag as history, but isn't short any more.
+                'oversold' => $order->isOversoldNow(),
                 'channel' => $order->channel->value,
                 'status' => $order->status->value,
                 'status_label' => $order->status->label(),
@@ -173,6 +176,9 @@ class OrderController extends Controller
                     'oversold' => $order->status->isActive() ? $l->oversold_base : 0,
                     'oversold_label' => $order->status->isActive() && $l->oversold_base > 0
                         ? PackQty::label($l->oversold_base, $l->base_qty_per_unit, $l->unit->name, $l->product->base_unit) : null,
+                    // Still short, but no more than when "Mark flags handled" was clicked.
+                    'handled_label' => $order->status->isActive() && $l->oversold_base === 0 && $l->oversold_handled_base > 0
+                        ? PackQty::label($l->oversold_handled_base, $l->base_qty_per_unit, $l->unit->name, $l->product->base_unit) : null,
                 ]),
                 'substitutions' => $subs->map(fn (OrderSubstitution $s) => [
                     'id' => $s->id,
@@ -273,10 +279,10 @@ class OrderController extends Controller
     }
 
     /** Acknowledge an oversold / needs-review flag after a human has dealt with it. */
-    public function clearFlags(Order $order): RedirectResponse
+    public function clearFlags(Order $order, OversoldCheck $oversold): RedirectResponse
     {
-        $order->forceFill(['oversold' => false, 'needs_review' => false])->save();
-        $order->lines()->where('oversold_base', '>', 0)->update(['oversold_base' => 0]);
+        // Remembers how short each line is now: flagged again only if the shortage grows.
+        $oversold->markHandled($order);
 
         return back()->with('success', 'Flags cleared.');
     }

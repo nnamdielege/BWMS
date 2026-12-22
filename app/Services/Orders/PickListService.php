@@ -5,6 +5,7 @@ namespace App\Services\Orders;
 use App\Enums\MovementType;
 use App\Enums\OrderStatus;
 use App\Events\OrderDispatched;
+use App\Events\OversoldRecheckRequested;
 use App\Models\CountTask;
 use App\Models\DeliveryRun;
 use App\Models\Location;
@@ -41,6 +42,7 @@ class PickListService
         private StockLedger $ledger,
         private ReservationService $reservations,
         private CountTaskService $countTasks,
+        private StockQueue $queue,
     ) {}
 
     /**
@@ -50,7 +52,7 @@ class PickListService
     public function create(User $actor, Location $site, array $orderIds): array
     {
         return DB::transaction(function () use ($actor, $site, $orderIds) {
-            $orders = Order::whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->with('lines.product')->get();
+            $orders = StockQueue::sort(Order::whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->with('lines.product')->get());
             $this->assert($orders->isNotEmpty(), 'Choose at least one order.');
 
             foreach ($orders as $order) {
@@ -63,7 +65,7 @@ class PickListService
             $this->assert($days->count() === 1, 'A pick list covers one delivery day. These orders are for '.$days->sort()->implode(', ').'.');
 
             $pickList = PickList::create(['number' => NumberSequence::next('pick_list', 'PK'), 'site_id' => $site->id, 'status' => PickList::STATUS_OPEN, 'created_by' => $actor->id]);
-            $allocated = $this->openAllocations($site);
+            $allocated = $this->queue->openAllocations($site);
             $shortfalls = [];
 
             foreach ($orders as $order) {
@@ -82,6 +84,8 @@ class PickListService
             if ($runs->count() === 1 && $runs->first() !== null) {
                 $pickList->forceFill(['delivery_run_id' => $runs->first()])->save();
             }
+            // Stock this list plans now belongs to its orders: other orders may be short now.
+            OversoldRecheckRequested::dispatch($this->productIds($pickList), 'pick_list_created');
 
             return ['pickList' => $pickList, 'shortfalls' => $shortfalls];
         });
@@ -180,25 +184,26 @@ class PickListService
     {
         $this->assert($pickList->isOpen(), "{$pickList->number} is {$pickList->status}.");
         $pickList->loadMissing('site');
-        $allocated = $this->openAllocations($pickList->site);
+        $allocated = $this->queue->openAllocations($pickList->site);
 
         return $this->allocateLine($pickList, $line->loadMissing('product'), $line->outstandingBase(), $allocated);
     }
 
     /**
-     * Which orders have something to pick right now, worked out the way create()
-     * allocates: oldest first, with stock on open lists and earlier orders taken off.
-     * The rest wait for stock, with the lines they're short of.
+     * Which orders have something to pick right now, by the same rule as the oversold
+     * flags (StockQueue): stock on open lists stays with their orders, the rest goes by
+     * delivery date, then oldest order, across every open order at the site, not only
+     * these. The rest wait for stock, with the lines they're short of.
      *
      * @return array{ready: Collection<int, Order>, waiting: list<array{order: Order, lines: list<array{sku: string, name: string, short: string}>}>}
      */
     public function readiness(Collection $orders, Location $site): array
     {
-        $allocated = $this->openAllocations($site);
+        $queues = [];
         $ready = collect();
         $waiting = [];
 
-        foreach ($orders->sortBy('id') as $order) {
+        foreach (StockQueue::sort($orders) as $order) {
             $found = false;
             $short = [];
             foreach ($order->lines as $line) {
@@ -206,15 +211,12 @@ class PickListService
                 if ($need <= 0) {
                     continue;
                 }
-                $result = $this->fefo->allocate($line->product, $need, $site, $allocated[$line->product_id] ?? [], $line->base_qty_per_unit);
-                foreach ($result['lines'] as $alloc) {
-                    $b = $alloc['balance'];
-                    $key = "{$b->location_id}-{$b->batch_key}";
-                    $allocated[$line->product_id][$key] = ($allocated[$line->product_id][$key] ?? 0) + $alloc['qty'];
-                    $found = true;
-                }
-                if ($result['shortfall'] > 0) {
-                    $short[] = ['sku' => $line->product->sku, 'name' => $line->product->name, 'short' => $this->shortLabel($line, $result['shortfall'])];
+                $queues[$line->product_id] ??= $this->queue->lines($line->product_id, $site);
+                // A line holding no stock (none reserved) gets nothing.
+                $row = $queues[$line->product_id][$line->id] ?? ['got' => 0, 'short' => $need];
+                $found = $found || $row['got'] > 0;
+                if ($row['short'] > 0) {
+                    $short[] = ['sku' => $line->product->sku, 'name' => $line->product->name, 'short' => $this->shortLabel($line, $row['short'])];
                 }
             }
             if ($found) {
@@ -329,7 +331,9 @@ class PickListService
             $this->assert($pickList->isOpen(), "{$pickList->number} is {$pickList->status}.");
 
             $orderIds = $pickList->lines()->join('order_lines', 'order_lines.id', '=', 'pick_list_lines.order_line_id')->distinct()->pluck('order_lines.order_id');
+            $productIds = $this->productIds($pickList);
             $pickList->forceFill(['status' => PickList::STATUS_CANCELLED])->save();
+            OversoldRecheckRequested::dispatch($productIds, 'pick_list_cancelled');
             foreach (Order::whereIn('id', $orderIds)->with('lines')->get() as $order) {
                 if ($order->status === OrderStatus::Picking) {
                     $dispatched = $order->lines->sum('qty_dispatched_base') > 0;
@@ -341,19 +345,10 @@ class PickListService
         });
     }
 
-    /** @return array<int, array<string, int>> product_id => ["{location}-{batch_key}" => qty] */
-    private function openAllocations(Location $site): array
+    /** @return list<int> the products on a pick list */
+    private function productIds(PickList $pickList): array
     {
-        $out = [];
-        PickListLine::query()->where('no_stock', false)
-            ->whereHas('pickList', fn ($q) => $q->where('status', PickList::STATUS_OPEN)->where('site_id', $site->id))
-            ->get(['product_id', 'location_id', 'batch_key', 'qty_to_pick_base'])
-            ->each(function ($l) use (&$out) {
-                $key = "{$l->location_id}-{$l->batch_key}";
-                $out[$l->product_id][$key] = ($out[$l->product_id][$key] ?? 0) + $l->qty_to_pick_base;
-            });
-
-        return $out;
+        return $pickList->lines()->distinct()->pluck('product_id')->map(fn ($id) => (int) $id)->all();
     }
 
     /** Dispatch is never blocked; a bin it took below zero is logged and gets a count task. */

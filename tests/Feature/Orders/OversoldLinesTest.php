@@ -77,13 +77,13 @@ class OversoldLinesTest extends TestCase
     public function test_a_single_oversold_line_shows_how_short_it_is()
     {
         $this->stockIn($this->alm, 8);
-        $order = $this->order([[$this->alm, 2, 6]]); // 12 ordered, 8 in stock
+        $order = $this->order([[$this->alm, 2, 6]]); // 12 ordered, 8 in stock: one whole Case, as the pick list finds
 
         $this->assertTrue($order->oversold);
-        $this->assertSame(4, $this->line($order, $this->alm)->oversold_base);
+        $this->assertSame(6, $this->line($order, $this->alm)->oversold_base);
         $this->actingAs($this->manager)->get(route('orders.show', $order))->assertInertia(fn (AssertableInertia $p) => $p
-            ->where('order.lines.0.oversold', 4)
-            ->where('order.lines.0.oversold_label', '4 each')
+            ->where('order.lines.0.oversold', 6)
+            ->where('order.lines.0.oversold_label', '1 Case')
             ->where('can.view_stock', true));
     }
 

@@ -6,7 +6,8 @@ use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Illuminate\Foundation\Events\Dispatchable;
 
 /**
- * D-3: an order (normally Ordermentum) was accepted beyond available stock.
+ * An open order became short of stock and was flagged oversold (OversoldCheck): on
+ * arrival (D-3), or later when stock dropped or another order took it.
  * Listener logs a warning; the dashboard lists flagged orders. Step 6 adds
  * email/Slack alerting.
  */

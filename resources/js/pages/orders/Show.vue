@@ -32,6 +32,7 @@ interface Line {
     outstanding: number;
     oversold: number;
     oversold_label: string | null;
+    handled_label: string | null;
 }
 interface Substitution {
     id: number;
@@ -159,7 +160,7 @@ const money = (v: string | null) => (v === null ? 'â€”' : `${Number(v) < 0 ? 'âˆ
             <InputError :message="errors.order || errors.consolidate" />
 
             <div v-if="order.oversold" class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950 dark:text-red-200">
-                Accepted beyond available stock{{ order.oversold_at ? ` on ${fmt(order.oversold_at)}` : '' }}. Decide: short-ship, substitute or contact the customer.
+                Not enough stock for this order{{ order.oversold_at ? ` (flagged ${fmt(order.oversold_at)})` : '' }}. Decide: short-ship, substitute or contact the customer.
             </div>
             <div v-if="order.needs_review" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950">
                 <ul v-if="order.review_notes.length" class="list-disc pl-5">
@@ -229,6 +230,7 @@ const money = (v: string | null) => (v === null ? 'â€”' : `${Number(v) < 0 ? 'âˆ
                                 </template>
                                 <Link v-if="can.view_stock" :href="route('stock.show', l.product.id)" class="underline">View stock</Link>
                             </div>
+                            <div v-else-if="l.handled_label" class="mt-1 text-xs text-muted-foreground">Short {{ l.handled_label }}, marked handled</div>
                             <form v-if="cancelling?.id === l.id" class="mt-2 flex flex-wrap items-end gap-2 text-xs" novalidate @submit.prevent="submitCancel">
                                 <PackQtyInput v-model="cancelForm.qty" :pack="l.pack" />
                                 <input v-model="cancelForm.reason" type="text" maxlength="255" placeholder="Why (e.g. customer declined)" class="h-8 w-56 rounded-md border bg-background px-2" />
