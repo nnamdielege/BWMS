@@ -44,7 +44,7 @@ and binary logging is enabled`).
       php artisan migrate --force
       php artisan db:seed --force          # idempotent: roles, default site, reason codes
       php artisan bwms:check-triggers      # MUST print OK; abort the deploy if it fails
-      php artisan stock:verify             # balances = ledger
+      php artisan stock:verify             # balances = ledger, dispatched counts = sale movements (4 known exceptions listed)
       php artisan bwms:check-timestamps    # read-only: rows overwritten by ON UPDATE before 2026_11_08_090000
       php artisan orders:recheck-oversold --dry-run   # review: "would flag" = open orders short but unflagged, "would clear" = flags stock now covers; then run it without --dry-run (it also runs daily at 00:05)
       php artisan orders:close-historical --before=2026-11-06 --dry-run   # once: pre-go-live Ordermentum orders imported in error (ORDERMENTUM.md)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import InputError from '@/components/InputError.vue';
+import PickExcess, { type ExcessRow } from '@/components/PickExcess.vue';
 import PackQtyInput from '@/components/PackQtyInput.vue';
 import SourceBadge from '@/components/SourceBadge.vue';
 import { Button } from '@/components/ui/button';
@@ -27,8 +28,13 @@ interface Line {
 
 const props = defineProps<{
     pickList: { id: number; number: string; status: string; stage: { key: string; label: string }; site: string; run: string | null; dispatched_at: string | null; lines: Line[] };
+    excess: ExcessRow[];
+    decisions: { id: number; order: string; sku: string; choice: 'returned' | 'sent'; picked: string; needed: string; excess: string; bins: string; by: string | null; at: string }[];
     can: { pick: boolean };
 }>();
+// Orders changed after picking stay behind until someone decides; the rest can go.
+const heldOrders = computed(() => [...new Set(props.excess.map((r) => r.order.number))]);
+const allHeld = computed(() => heldOrders.value.length > 0 && new Set(props.pickList.lines.map((l) => l.order)).size === heldOrders.value.length);
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Pick lists (desktop)', href: '/pick-lists' },
@@ -50,7 +56,7 @@ const markAllPicked = () => {
     save({ ...picked });
 };
 const dispatch = () =>
-    confirm(`Dispatch ${props.pickList.number}? Stock is deducted now.${shorts.value ? ` ${shorts.value} line(s) are short; each order's short-ship rule applies.` : ''}`) &&
+    confirm(`Dispatch ${props.pickList.number}? Stock is deducted now.${shorts.value ? ` ${shorts.value} line(s) are short; each order's short-ship rule applies.` : ''}${heldOrders.value.length ? ` ${heldOrders.value.join(', ')} stays behind: changed after picking.` : ''}`) &&
     router.post(route('pick-lists.dispatch', props.pickList.id), {}, { preserveScroll: true });
 const print = () => window.print();
 const cancel = () => confirm('Cancel this pick list? Orders go back to ready-to-pick.') && router.post(route('pick-lists.cancel', props.pickList.id));
@@ -69,7 +75,7 @@ const cancel = () => confirm('Cancel this pick list? Orders go back to ready-to-
                     <Button variant="outline" @click="print">Print</Button>
                     <template v-if="can.pick">
                         <Button variant="outline" @click="markAllPicked">Mark all picked</Button>
-                        <Button :disabled="unconfirmed > 0" @click="dispatch">Dispatch</Button>
+                        <Button :disabled="unconfirmed > 0 || allHeld" @click="dispatch">Dispatch</Button>
                         <Button variant="ghost" @click="cancel">Cancel</Button>
                     </template>
                 </div>
@@ -78,6 +84,14 @@ const cancel = () => confirm('Cancel this pick list? Orders go back to ready-to-
                 Walk order: by bin, earliest best-before first. Enter what you actually picked; less than asked is a short pick. {{ unconfirmed }} line(s) still to confirm.
             </p>
             <InputError :message="errors.pick" />
+            <PickExcess v-if="can.pick" :pick-list-id="pickList.id" :rows="excess" />
+            <ul v-if="decisions.length" class="space-y-1 rounded-lg border p-3 text-sm">
+                <li v-for="d in decisions" :key="d.id">
+                    <span class="font-mono">{{ d.order }} {{ d.sku }}</span>
+                    {{ d.choice === 'returned' ? `: ${d.excess} returned to ${d.bins}` : `: sending all ${d.picked}, order needed ${d.needed}` }}
+                    <span class="text-muted-foreground">· {{ d.by }} · {{ new Date(d.at).toLocaleString() }}</span>
+                </li>
+            </ul>
 
             <table class="w-full text-left text-sm">
                 <thead class="border-b text-muted-foreground">

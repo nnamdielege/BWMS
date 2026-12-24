@@ -8,13 +8,15 @@ import { computed } from 'vue';
 const props = defineProps<{
     run: { id: number; label: string; status: string; date: string; trip: string | null };
     orders: ManifestRow[];
-    openLists: { id: number; number: string }[];
+    openLists: { id: number; number: string; held: string[]; orders: number }[];
 }>();
 
 const errors = computed(() => usePage().props.errors as Record<string, string>);
 const cartons = computed(() => props.orders.reduce((n, o) => n + o.cartons, 0));
+const held = computed(() => props.openLists.flatMap((l) => l.held));
+const allHeld = computed(() => props.openLists.every((l) => l.held.length === l.orders));
 const dispatchRun = () => {
-    if (confirm('Dispatch this run? Stock is deducted for everything picked.')) router.post(route('pick.dispatch', props.run.id));
+    if (confirm(`Dispatch this run? Stock is deducted for everything picked.${held.value.length ? ` ${held.value.join(', ')} stays behind: changed after picking.` : ''}`)) router.post(route('pick.dispatch', props.run.id));
 };
 </script>
 
@@ -34,8 +36,11 @@ const dispatchRun = () => {
         </ul>
 
         <div v-if="openLists.length" class="mt-3 space-y-2">
-            <Link v-for="l in openLists" :key="l.id" :href="route('pick.pack', l.id)" class="block rounded-lg border p-3 text-sm">Pack {{ l.number }}</Link>
-            <button class="h-12 w-full rounded-lg bg-primary font-semibold text-primary-foreground" @click="dispatchRun">Dispatch run</button>
+            <Link v-for="l in openLists" :key="l.id" :href="route('pick.pack', l.id)" class="block rounded-lg border p-3 text-sm" :class="{ 'border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-200': l.held.length }">
+                Pack {{ l.number }}
+                <span v-if="l.held.length" class="block font-semibold">{{ l.held.join(', ') }} changed after picking. Tap to choose what happens to the extra.</span>
+            </Link>
+            <button class="h-12 w-full rounded-lg bg-primary font-semibold text-primary-foreground disabled:opacity-50" :disabled="allHeld" @click="dispatchRun">Dispatch run</button>
         </div>
     </WarehouseLayout>
 </template>

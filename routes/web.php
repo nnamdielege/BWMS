@@ -224,6 +224,7 @@ Route::middleware(['auth', 'active', '2fa.admin'])->group(function () {
     Route::get('pick-lists/{pickList}', [PickListController::class, 'show'])->middleware('can:picking.perform')->name('pick-lists.show');
     Route::put('pick-lists/{pickList}/picked', [PickListController::class, 'record'])->middleware('can:picking.perform')->name('pick-lists.record');
     Route::post('pick-lists/{pickList}/dispatch', [PickListController::class, 'dispatch'])->middleware('can:picking.perform')->name('pick-lists.dispatch');
+    Route::post('pick-lists/{pickList}/excess/{orderLine}', [PickListController::class, 'excess'])->middleware('can:picking.perform')->name('pick-lists.excess');
     Route::post('pick-lists/{pickList}/cancel', [PickListController::class, 'cancel'])->middleware('can:picking.perform')->name('pick-lists.cancel');
 
     // Mobile pick & pack by delivery run.

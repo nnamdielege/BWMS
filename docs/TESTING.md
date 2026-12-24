@@ -134,7 +134,7 @@ As `manager@local.test` on the PC, then `picker@local.test` on the handheld.
 | 7 | **Go to packing**: tick every line, Cartons = 1, **Packed**. Tap **Packing slip**. | Green "Packed: 1 carton(s) by …"; ticks stay on. An A5 PDF opens. |
 | 8 | **To dispatch** → **Dispatch run** → OK. | The run's manifest shows the order **Partially dispatched**. |
 | 9 | Check on the PC. | **Stock on hand**: On hand down by what was picked. Reserved now only the short quantity (backorder); Available accordingly. **Movement history**: "Sale" rows for the order. Order page: Dispatched and Reserved per line. |
-| 10 | `php artisan stock:verify` | "Stock balances match the ledger." |
+| 10 | `php artisan stock:verify` | "Stock balances match the ledger." and "Dispatched counts match the ledger." |
 
 Variations:
 

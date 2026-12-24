@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import InputError from '@/components/InputError.vue';
+import PickExcess, { type ExcessRow } from '@/components/PickExcess.vue';
 import SourceBadge from '@/components/SourceBadge.vue';
 import WarehouseLayout from '@/layouts/WarehouseLayout.vue';
 import { packLabel, type Pack } from '@/lib/packs';
@@ -25,6 +26,7 @@ type PackOrder = {
     channel: string;
     picking_done: boolean;
     lines: PackLine[];
+    excess: ExcessRow[];
     cartons: number | null;
     pack: { cartons: number; packed_by: string; packed_at: string } | null;
 };
@@ -134,7 +136,7 @@ onBeforeUnmount(() => {
 
 const packed = (l: PackLine) =>
     l.picked_base === null ? '—' : packLabel(l.picked_base, l.pack);
-const ready = (o: PackOrder) => o.picking_done && s(o).checked.length === o.lines.filter((l) => !l.no_stock).length && validCartons(s(o).cartons);
+const ready = (o: PackOrder) => o.picking_done && !o.excess.length && s(o).checked.length === o.lines.filter((l) => !l.no_stock).length && validCartons(s(o).cartons);
 const save = async (o: PackOrder) => {
     if (await flush()) router.post(route('pick.pack.store', [props.pickList.id, o.id]), { cartons: s(o).cartons }, { preserveScroll: true });
 };
@@ -148,7 +150,7 @@ const allPacked = computed(() => props.orders.every((o) => o.pack));
         <InputError :message="errors.pick" class="mb-2" />
         <InputError :message="saveError" class="sticky top-14 z-[5] mb-2 bg-background py-1" />
 
-        <div v-for="o in orders" :key="o.id" class="mb-4 rounded-xl border p-3" :class="{ 'border-green-400': o.pack }">
+        <div v-for="o in orders" :key="o.id" class="mb-4 rounded-xl border p-3" :class="{ 'border-green-400': o.pack && !o.excess.length }">
             <div class="flex items-center justify-between">
                 <div>
                     <div class="font-mono font-semibold">{{ o.number }} <SourceBadge :channel="o.channel" /></div>
@@ -156,6 +158,8 @@ const allPacked = computed(() => props.orders.every((o) => o.pack));
                 </div>
                 <a :href="route('pick.slip', [pickList.id, o.id])" target="_blank" class="rounded-md border px-3 py-2 text-sm">Packing slip</a>
             </div>
+
+            <div v-if="o.excess.length" class="mt-2 space-y-2"><PickExcess :pick-list-id="pickList.id" :rows="o.excess" /></div>
 
             <p v-if="!o.picking_done" class="mt-2 text-sm text-amber-800 dark:text-amber-200">Some lines are not picked yet.</p>
 

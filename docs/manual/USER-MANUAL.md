@@ -1378,6 +1378,13 @@ Dispatch:
 
 Dispatch is refused until every order on the run's open pick lists is packed.
 
+**An order changed after it was picked** (a line reduced or removed) stays behind, and the rest of the run goes. It shows in red on the manifest. Tap it, then for each line choose:
+
+- **Returned … to (bin):** put the extra back in the bin shown first, then tap. Only what the order now needs is sent. If the order was already packed, tick the line again, check the carton count and tap **Packed** again.
+- **Send all …:** everything picked goes, even though the order now needs less.
+
+Who chose, when, and which is recorded. If the order changes again afterwards, you're asked again. The desktop pick list shows the same choices.
+
 ---
 
 ## 11. Delivery runs and areas

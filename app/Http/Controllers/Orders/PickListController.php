@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Orders;
 use App\Http\Controllers\Controller;
 use App\Models\Location;
 use App\Models\OrderLine;
+use App\Models\PickExcessDecision;
 use App\Models\PickList;
 use App\Models\PickListLine;
+use App\Services\Orders\PickExcessService;
 use App\Services\Orders\PickListService;
 use App\Services\Stock\Exceptions\StockException;
 use App\Support\BusinessDate;
@@ -15,13 +17,14 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class PickListController extends Controller
 {
-    public function __construct(private PickListService $picks) {}
+    public function __construct(private PickListService $picks, private PickExcessService $excess) {}
 
     public function index(Request $request): Response
     {
@@ -115,6 +118,8 @@ class PickListController extends Controller
                         'to_pick_label' => PackQty::label($l->qty_to_pick_base, $l->orderLine->base_qty_per_unit, $l->orderLine->unit->name, $l->product->base_unit),
                     ]),
             ],
+            'excess' => $this->excess->rows($pickList),
+            'decisions' => $this->excess->decisions($pickList),
             'can' => ['pick' => $request->user()->can('picking.perform') && $pickList->isOpen()],
         ]);
     }
@@ -136,9 +141,27 @@ class PickListController extends Controller
 
     public function dispatch(Request $request, PickList $pickList): RedirectResponse
     {
-        $this->guard(fn () => $this->picks->dispatch($pickList, $request->user()));
+        $held = $this->guard(fn () => $this->picks->dispatch($pickList, $request->user()))->heldList;
+        if ($held) {
+            $orders = $this->excess->heldOrders($held)->implode(', ');
+
+            return redirect()->route('pick-lists.show', $held)->with('error', "{$pickList->number} dispatched without {$orders}, changed after picking. It's on {$held->number} until you choose what happens to the extra.");
+        }
 
         return back()->with('success', "{$pickList->number} dispatched; stock deducted.");
+    }
+
+    /** A line picked for more than its order now needs: the extra went back to its bin, or goes anyway. */
+    public function excess(Request $request, PickList $pickList, OrderLine $orderLine): RedirectResponse
+    {
+        $data = $request->validate([
+            'choice' => ['required', Rule::in([PickExcessDecision::RETURNED, PickExcessDecision::SENT])],
+            'picked_base' => ['required', 'integer', 'min:1'],
+            'needed_base' => ['required', 'integer', 'min:0'],
+        ]);
+        $this->guard(fn () => $this->excess->decide($pickList, $orderLine, $data['choice'], (int) $data['picked_base'], (int) $data['needed_base'], $request->user()));
+
+        return back()->with('success', $data['choice'] === PickExcessDecision::RETURNED ? 'Extra returned to its bin. The order can go.' : 'Confirmed: the picked quantity will be sent.');
     }
 
     public function cancel(PickList $pickList): RedirectResponse
@@ -148,10 +171,10 @@ class PickListController extends Controller
         return back()->with('success', "{$pickList->number} cancelled; orders are ready to pick again.");
     }
 
-    private function guard(callable $fn): void
+    private function guard(callable $fn): mixed
     {
         try {
-            $fn();
+            return $fn();
         } catch (StockException $e) {
             throw ValidationException::withMessages(['pick' => $e->getMessage()]);
         }

@@ -34,7 +34,7 @@ class PickPackService
 {
     public const OVERRIDE_REASONS = ['label_missing', 'label_damaged', 'scanner_fault', 'other'];
 
-    public function __construct(private PickListService $picks, private CountTaskService $countTasks) {}
+    public function __construct(private PickListService $picks, private CountTaskService $countTasks, private PickExcessService $excess) {}
 
     /** Pick list for the run's orders that are waiting and not yet on a list, claimed by the picker. */
     public function startNew(DeliveryRun $run, User $picker): PickList
@@ -207,6 +207,7 @@ class PickPackService
                 return $existing;
             }
             $this->assert($lines->every(fn ($l) => $l->qty_picked_base !== null), 'Finish picking every line of this order first.');
+            $this->assert(! $this->excess->heldOrders($pickList)->has($order->id), "{$order->number} was changed after picking. Choose what happens to the extra first.");
             $this->assert($lines->every(fn ($l) => $l->ticked_at !== null || $l->no_stock), 'Tick every line as packed.');
             $picked = (int) $lines->sum('qty_picked_base');
             $this->assert($picked === 0 || $cartons >= 1, 'Enter how many cartons.');
@@ -219,17 +220,30 @@ class PickPackService
         });
     }
 
-    /** Hand-off: dispatch every open pick list of the run once each of its orders is packed. */
+    /**
+     * Hand-off: dispatch every open pick list of the run once each of its orders is packed.
+     * Orders changed after picking stay behind, on an open list, until a person decides
+     * about the excess; the rest go without them.
+     */
     public function dispatchRun(DeliveryRun $run, User $actor): DeliveryRun
     {
         $lists = $run->openPickLists()->get();
         $this->assert($lists->isNotEmpty(), 'Nothing on this run is picked and waiting to go.');
 
-        foreach ($lists as $list) {
-            $orderIds = $list->lines()->join('order_lines', 'order_lines.id', '=', 'pick_list_lines.order_line_id')->distinct()->pluck('order_lines.order_id');
+        $held = collect();
+        foreach ($lists as $i => $list) {
+            $heldHere = $this->excess->heldOrders($list);
+            $held = $held->merge($heldHere->values());
+            $orderIds = $this->picks->orderIds($list)->diff($heldHere->keys());
+            if ($orderIds->isEmpty()) {
+                $lists->forget($i); // nothing on it can go yet
+
+                continue;
+            }
             $packed = OrderPack::where('pick_list_id', $list->id)->whereIn('order_id', $orderIds)->count();
             $this->assert($packed === $orderIds->count(), "Pack every order on {$list->number} before dispatch.");
         }
+        $this->assert($lists->isNotEmpty(), $held->implode(', ').': changed after picking. Choose to return the extra to its bin or to send it, then dispatch.');
         foreach ($lists as $list) {
             $this->picks->dispatch($list, $actor);
         }

@@ -12,6 +12,7 @@ use App\Models\PickList;
 use App\Models\PickListLine;
 use App\Models\Setting;
 use App\Services\Documents\PdfRenderer;
+use App\Services\Orders\PickExcessService;
 use App\Services\Orders\PickPackService;
 use App\Services\Stock\Exceptions\StockException;
 use App\Support\BusinessDate;
@@ -38,7 +39,7 @@ class PickPackController extends Controller
     /** Enough of each order's lines to list its substitutes on a manifest. */
     private const SUB_LINES = ['lines.product:id,sku,name', 'lines.substituteFor.product:id,sku,name'];
 
-    public function __construct(private PickPackService $service) {}
+    public function __construct(private PickPackService $service, private PickExcessService $excess) {}
 
     public function queue(Request $request): Response
     {
@@ -141,11 +142,12 @@ class PickPackController extends Controller
         $packs = OrderPack::where('pick_list_id', $pickList->id)->with('packer:id,name')->get()->keyBy('order_id');
         $pickList->load('deliveryRun.area');
         $drafts = OrderPackDraft::where('pick_list_id', $pickList->id)->pluck('cartons', 'order_id');
+        $excess = collect($this->excess->rows($pickList))->groupBy('order.id');
 
         return Inertia::render('warehouse/Pack', [
             'nav' => WarehouseNav::for($request, "Pack {$pickList->number}", route('pick.work', $pickList)),
             'pickList' => ['id' => $pickList->id, 'number' => $pickList->number, 'status' => $pickList->status, 'run_id' => $pickList->delivery_run_id, 'run' => $pickList->deliveryRun?->label()],
-            'orders' => $lines->groupBy(fn ($l) => $l->orderLine->order_id)->map(function ($group) use ($packs, $drafts) {
+            'orders' => $lines->groupBy(fn ($l) => $l->orderLine->order_id)->map(function ($group) use ($packs, $drafts, $excess) {
                 $order = $group->first()->orderLine->order;
                 $pack = $packs[$order->id] ?? null;
 
@@ -153,6 +155,7 @@ class PickPackController extends Controller
                     'id' => $order->id, 'number' => $order->number, 'customer' => $order->customer?->name, 'channel' => $order->channel->value,
                     'picking_done' => $group->every(fn ($l) => $l->qty_picked_base !== null),
                     'lines' => $group->map(fn (PickListLine $l) => $this->lineRow($l))->values(),
+                    'excess' => $excess[$order->id] ?? [],
                     'cartons' => $pack?->cartons ?? $drafts[$order->id] ?? null,
                     'pack' => $pack ? ['cartons' => $pack->cartons, 'packed_by' => $pack->packer->name, 'packed_at' => $pack->packed_at->toIso8601String()] : null,
                 ];
@@ -224,7 +227,8 @@ class PickPackController extends Controller
             'nav' => WarehouseNav::for($request, $run->label(), route('pick.queue')),
             'run' => ['id' => $run->id, 'label' => $run->label(), 'status' => $run->status, 'date' => $run->run_date->toDateString(), 'trip' => $run->trip_label],
             'orders' => $orders->map(fn (Order $o) => $this->manifestRow($o)),
-            'openLists' => $run->openPickLists()->get(['id', 'number']),
+            // held: orders changed after picking, which stay behind until someone decides.
+            'openLists' => $run->openPickLists()->get()->map(fn (PickList $l) => ['id' => $l->id, 'number' => $l->number, 'held' => $this->excess->heldOrders($l)->values(), 'orders' => $l->lines()->join('order_lines', 'order_lines.id', '=', 'pick_list_lines.order_line_id')->distinct()->count('order_lines.order_id')])->values(),
         ]);
     }
 
@@ -266,7 +270,11 @@ class PickPackController extends Controller
     {
         $this->guard(fn () => $this->service->dispatchRun($run, $request->user()));
 
-        return redirect()->route('pick.manifest', $run)->with('success', 'Run dispatched.');
+        $held = $run->openPickLists()->get()->flatMap(fn (PickList $l) => $this->excess->heldOrders($l)->values());
+
+        return redirect()->route('pick.manifest', $run)->with(...$held->isEmpty()
+            ? ['success', 'Run dispatched.']
+            : ['error', 'Dispatched without '.$held->implode(', ').', changed after picking. Choose what happens to the extra, then dispatch again.']);
     }
 
     /** @return array<string, mixed> */

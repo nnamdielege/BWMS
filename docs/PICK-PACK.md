@@ -85,6 +85,8 @@ Guided picking and packing for the warehouse, on cheap **Android handhelds with 
    - The **run manifest** lists every order of the run with its address, carton count and packed state.
    - **Dispatch run** needs every order on the run's open pick lists to be packed. It deducts the stock, completes the orders, notifies the portal for portal orders, and closes the run when nothing is left.
 
+**Changed after picking** (`PickExcessService`): when a channel reduces or removes a line that is already picked, its order can't be dispatched until a person with `picking.perform` either returns the excess to its bin or confirms sending what was picked. Each choice is a row in `pick_excess_decisions` (who, when, choice, figures, bins) and an audit entry on the order. It covers only the figures it was made on. Other orders on the same pick list dispatch as normal; the held ones move to an open list of their own (audited as `pick_list_split`). Returning posts no stock movement, because picked stock is still in its bin in the ledger until dispatch.
+
 ## Later
 
 - The TSP App run manifest API (`docs/tsp-manifest-api.md`).

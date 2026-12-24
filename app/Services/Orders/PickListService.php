@@ -12,6 +12,8 @@ use App\Models\Location;
 use App\Models\Order;
 use App\Models\OrderLine;
 use App\Models\OrderPack;
+use App\Models\OrderPackDraft;
+use App\Models\PickExcessDecision;
 use App\Models\PickList;
 use App\Models\PickListLine;
 use App\Models\Product;
@@ -43,6 +45,7 @@ class PickListService
         private ReservationService $reservations,
         private CountTaskService $countTasks,
         private StockQueue $queue,
+        private PickExcessService $excess,
     ) {}
 
     /**
@@ -250,18 +253,27 @@ class PickListService
      * Post `sale` movements for everything picked, consume reservations and
      * update orders. Unpicked remainder follows each order's short-ship policy:
      * backorder (stays reserved) or cancel (released).
+     *
+     * An order with a line reduced or removed after picking is held back until a person
+     * decides (PickExcessService). The list's other orders go: the held ones move to an open
+     * list of their own, returned as the `heldList` relation.
      */
     public function dispatch(PickList $pickList, User $actor): PickList
     {
-        return DB::transaction(function () use ($pickList, $actor) {
+        $orderIds = $this->orderIds($pickList); // read before the transaction, so its reads below start after the locks
+
+        return DB::transaction(function () use ($pickList, $actor, $orderIds) {
             $pickList = PickList::lockForUpdate()->findOrFail($pickList->id);
             if ($pickList->status === PickList::STATUS_DISPATCHED) {
                 return $pickList; // double submit
             }
             $this->assert($pickList->isOpen(), "{$pickList->number} is {$pickList->status}.");
+            // A channel changing one of these orders now waits until this dispatch is done, or was done before the check below.
+            Order::whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->get(['id']);
 
+            $this->assert($pickList->lines()->whereNull('qty_picked_base')->doesntExist(), 'Confirm the picked quantity on every line first.');
+            $heldList = $this->splitHeld($pickList);
             $lines = $pickList->lines()->with(['orderLine.order', 'product', 'location', 'batch'])->get();
-            $this->assert($lines->whereNull('qty_picked_base')->isEmpty(), 'Confirm the picked quantity on every line first.');
 
             // Lock order: products before stock balances (same as reservations and receiving).
             Product::whereIn('id', $lines->pluck('product_id')->unique()->sort()->values())->orderBy('id')->lockForUpdate()->get(['id']);
@@ -310,8 +322,37 @@ class PickListService
             $this->flagNegativeBins($pickList, $lines);
             OrderDispatched::dispatch($pickList->id, $orders->pluck('id')->all());
 
-            return $pickList;
+            return $pickList->setRelation('heldList', $heldList);
         });
+    }
+
+    /** Moves orders waiting for a decision to an open list of their own. Refuses when that's every order here. */
+    private function splitHeld(PickList $pickList): ?PickList
+    {
+        $held = $this->excess->heldOrders($pickList);
+        if ($held->isEmpty()) {
+            return null;
+        }
+        $numbers = $held->values()->implode(', ');
+        $this->assert($this->orderIds($pickList)->diff($held->keys())->isNotEmpty(),
+            "{$numbers}: changed after picking. On {$pickList->number}, choose to return the extra to its bin or to send it, then dispatch.");
+
+        $new = PickList::create(['number' => NumberSequence::next('pick_list', 'PK'), 'site_id' => $pickList->site_id, 'status' => PickList::STATUS_OPEN, 'created_by' => $pickList->created_by]);
+        $new->forceFill(['delivery_run_id' => $pickList->delivery_run_id, 'claimed_by' => $pickList->claimed_by, 'claimed_at' => $pickList->claimed_at])->save();
+        $lineIds = OrderLine::whereIn('order_id', $held->keys())->pluck('id');
+        PickListLine::where('pick_list_id', $pickList->id)->whereIn('order_line_id', $lineIds)->update(['pick_list_id' => $new->id]);
+        PickExcessDecision::where('pick_list_id', $pickList->id)->whereIn('order_line_id', $lineIds)->update(['pick_list_id' => $new->id]);
+        OrderPack::where('pick_list_id', $pickList->id)->whereIn('order_id', $held->keys())->update(['pick_list_id' => $new->id]);
+        OrderPackDraft::where('pick_list_id', $pickList->id)->whereIn('order_id', $held->keys())->update(['pick_list_id' => $new->id]);
+        Audit::record('pick_list_split', $new, meta: ['from' => $pickList->number, 'held_orders' => $held->values()->all()]);
+
+        return $new;
+    }
+
+    /** @return Collection<int, int> the orders on a pick list */
+    public function orderIds(PickList $pickList): Collection
+    {
+        return $pickList->lines()->join('order_lines', 'order_lines.id', '=', 'pick_list_lines.order_line_id')->distinct()->pluck('order_lines.order_id');
     }
 
     /** A run is done when nothing on it is left to go, by whichever screen dispatched it. */
