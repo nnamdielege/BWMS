@@ -49,6 +49,9 @@ class Setting extends Model
 
     public const REORDER_DEFAULT_REVIEW_DAYS = 'reorder.default_review_days';
 
+    /** A pallet top-up that takes a product past this many weeks of stock is flagged on the PO. */
+    public const REORDER_PALLET_COVER_WEEKS = 'reorder.pallet_cover_weeks';
+
     public const REORDER_EMAIL = 'reorder.daily_email';
 
     /** Who gets the 7am reorder email: comma-separated addresses. Not set: config bwms.reorder_email_to. */
@@ -65,7 +68,7 @@ class Setting extends Model
         )));
     }
 
-    /** @return array{safety_mode: string, safety_days: float, safety_z: float, default_lead_days: int, default_review_days: int, daily_email: bool} */
+    /** @return array{safety_mode: string, safety_days: float, safety_z: float, default_lead_days: int, default_review_days: int, pallet_cover_weeks: int, daily_email: bool} */
     public static function reorder(): array
     {
         return [
@@ -74,6 +77,7 @@ class Setting extends Model
             'safety_z' => (float) self::get(self::REORDER_SAFETY_Z, '1.65'),
             'default_lead_days' => (int) self::get(self::REORDER_DEFAULT_LEAD_DAYS, '7'),
             'default_review_days' => (int) self::get(self::REORDER_DEFAULT_REVIEW_DAYS, '7'),
+            'pallet_cover_weeks' => (int) self::get(self::REORDER_PALLET_COVER_WEEKS, '8'),
             'daily_email' => self::get(self::REORDER_EMAIL, '0') === '1',
         ];
     }

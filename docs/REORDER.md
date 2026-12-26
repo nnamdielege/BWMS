@@ -19,6 +19,16 @@ Only active, stock-tracked products sold on a channel are included.
 - **Suggest** = need rounded **up** to the supplier pack, at least the MOQ; 0 when the need is 0 or less.
 - Also shown: days of stock left, the date it runs out (red when before the next delivery could arrive), last 4 weeks sold with a trend arrow, and on order.
 
+## Topping up to a pallet minimum
+
+When a supplier has a pallet minimum and its order comes out below it, the PO is topped up as it's made. This applies to the Monday run, **Generate suggestions** and **Create draft PO**.
+
+- Part layers are finished first (the one needing the fewest cartons), then whole layers are added until the minimum is met. Each goes to the product with the lowest stock cover: available + on order + this PO, over daily sales.
+- Suggested quantities are never reduced, and no PO is made just to fill a pallet.
+- Only active products with sales in the last 8 weeks are added, and only ones suggestions are made for: included in suggested POs, and not bought from another supplier.
+- If it can't be filled (a product with no layer type or carton pack, or no sales to go on), the original quantities are kept and the PO says why.
+- Each line shows what was suggested and the cartons added. A top-up that leaves a product with more than 8 weeks of stock is flagged. Change the 8 under **Settings**.
+
 The dashboard tile counts products that run out before their next delivery.
 
 ## Importing Ordermentum history

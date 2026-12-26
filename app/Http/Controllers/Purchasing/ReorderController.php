@@ -54,6 +54,7 @@ class ReorderController extends Controller
             'safety_z' => ['required', 'numeric', 'min:0', 'max:5'],
             'default_lead_days' => ['required', 'integer', 'min:0', 'max:365'],
             'default_review_days' => ['required', 'integer', 'min:0', 'max:90'],
+            'pallet_cover_weeks' => ['sometimes', 'required', 'integer', 'min:1', 'max:52'],
             'daily_email' => ['boolean'],
         ]);
         Setting::put([
@@ -63,7 +64,7 @@ class ReorderController extends Controller
             Setting::REORDER_DEFAULT_LEAD_DAYS => (string) $data['default_lead_days'],
             Setting::REORDER_DEFAULT_REVIEW_DAYS => (string) $data['default_review_days'],
             Setting::REORDER_EMAIL => ($data['daily_email'] ?? false) ? '1' : '0',
-        ]);
+        ] + (isset($data['pallet_cover_weeks']) ? [Setting::REORDER_PALLET_COVER_WEEKS => (string) $data['pallet_cover_weeks']] : []));
         Audit::record('reorder_settings_changed', null, new: $data);
 
         return back()->with('success', 'Reorder settings saved.');
@@ -86,6 +87,9 @@ class ReorderController extends Controller
         }
         Audit::record('reorder_draft_po_created', $po, meta: ['supplier' => $supplier->code, 'lines' => $po->lines()->count()]);
 
-        return redirect()->route('purchase-orders.edit', $po)->with('success', "Draft {$po->number} created for {$supplier->name}. Check it, then approve it.");
+        $added = $po->pallet_top_up['cartons'] ?? 0;
+
+        return redirect()->route('purchase-orders.edit', $po)->with('success', "Draft {$po->number} created for {$supplier->name}."
+            .($added ? " {$added} ".($added === 1 ? 'carton' : 'cartons').' added to reach the pallet minimum.' : '').' Check it, then approve it.');
     }
 }

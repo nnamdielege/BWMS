@@ -29,6 +29,25 @@ export interface PalletCheck {
     warnings: string[];
 }
 
+/** Set on a PO made from reorder suggestions when the supplier's pallet minimum needed a top-up (PalletFill::topUp). */
+export interface PalletTopUp {
+    status: 'filled' | 'not_filled';
+    cartons: number;
+    reasons: string[];
+}
+
+/** What was suggested for a PO line and what was added to fill the pallet, as it was then. */
+export type LineSuggestion = {
+    suggested_packs: number;
+    pack: string;
+    suggested_base: number;
+    added_cartons: number;
+    added_base: number;
+    cover_weeks: number | null;
+    limit_weeks: number;
+    over_cover: boolean;
+};
+
 export interface PalletLineProduct {
     id: number;
     sku: string;

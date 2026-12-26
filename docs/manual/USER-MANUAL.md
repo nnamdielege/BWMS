@@ -781,6 +781,7 @@ You can mark a PO paid once it's **Approved**, **Sent**, **Partially received**,
 - The quantity covers the supplier's lead time plus the time to the next order, plus safety stock, less what's available and already on order, rounded up to the supplier's pack and MOQ.
 - Each line's cost is the last price paid for that pack (else the product's average cost). GST starts at 0% for GST-free products and 10% otherwise.
 - A PO below the supplier's minimum order gets an amber note. It's still made: you decide.
+- If the supplier has a pallet minimum ([6.1](#61-suppliers)), a PO below it is topped up to it, lowest stock cover first. Each line shows what was suggested and the cartons added. If it can't be topped up, the PO keeps the suggested quantities and says why.
 
 ![A suggested PO](img/47-po-suggested.png)
 
@@ -797,8 +798,8 @@ What to do with them:
 ![Reorder suggestions](img/48-reorder.png)
 
 - **Only items that need ordering** (ticked to start with) and **Stock-out before next delivery** filter the list.
-- **Create draft PO** on a supplier makes a draft from the quantities on screen.
-- **Settings** (admins, managers, purchasing): safety stock (**Days of demand** or a z-score), the lead time and review period for suppliers that have none, and **Email the summary at 7am**. It goes only to the addresses in **Company settings → Reorder email recipients** ([13.4](#134-company-settings)). It also lists batches that won't sell before their best-before, unless that's switched off on **Expiring soon** ([7.7](#77-expiring-soon)).
+- **Create draft PO** on a supplier makes a draft from the quantities on screen, topped up to the supplier's pallet minimum if it has one.
+- **Settings** (admins, managers, purchasing): safety stock (**Days of demand** or a z-score), the lead time and review period for suppliers that have none, how many weeks of stock a pallet top-up can reach before it's flagged (8 to start with), and **Email the summary at 7am**. It goes only to the addresses in **Company settings → Reorder email recipients** ([13.4](#134-company-settings)). It also lists batches that won't sell before their best-before, unless that's switched off on **Expiring soon** ([7.7](#77-expiring-soon)).
 
 Sales are what was dispatched in the app, plus sales history brought in from before the app went live, over the last 8 weeks. Recent weeks count more. Days when the product was out of stock are left out, so a stock-out doesn't make it look like it doesn't sell.
 

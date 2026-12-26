@@ -36,4 +36,17 @@ class PalletMigrationTest extends TestCase
         $row = DB::table('suppliers')->where('id', $supplier->id)->first();
         $this->assertSame(['Kept Co', null, null], [$row->name, $row->min_order_pallets, $row->pallet_spec_id]);
     }
+
+    public function test_the_top_up_columns_reverse_and_reapply()
+    {
+        $migration = require database_path('migrations/2026_12_27_090000_add_pallet_top_up_to_purchase_orders.php');
+        try {
+            $migration->down();
+            $this->assertFalse(Schema::hasColumn('purchase_orders', 'pallet_top_up'));
+            $this->assertFalse(Schema::hasColumn('purchase_order_lines', 'suggestion'));
+        } finally {
+            $migration->up();
+        }
+        $this->assertTrue(Schema::hasColumn('purchase_orders', 'pallet_top_up') && Schema::hasColumn('purchase_order_lines', 'suggestion'));
+    }
 }

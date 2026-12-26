@@ -8,6 +8,7 @@ use App\Models\PurchaseOrder;
 use App\Models\Setting;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\Purchasing\Pallets\PalletFill;
 use App\Services\Stock\Exceptions\InvalidMovement;
 use App\Support\BusinessDate;
 use Illuminate\Support\Carbon;
@@ -20,11 +21,12 @@ use Illuminate\Support\Facades\Cache;
  */
 class ReorderService
 {
-    public function __construct(private ReorderPlanner $planner, private PurchaseOrderService $pos) {}
+    public function __construct(private ReorderPlanner $planner, private PurchaseOrderService $pos, private PalletFill $pallets) {}
 
     /**
      * A PO for one supplier from base-unit quantities, delivered to the first active site, expected
-     * today + lead time. With $into, that (suggested) PO's lines are replaced instead.
+     * today + lead time. With $into, that (suggested) PO's lines are replaced instead. Below the supplier's
+     * pallet minimum it's topped up to it; when it can't be, the quantities stay as given and the PO says why.
      *
      * @param  list<array{product_id: int, qty_base: int}>  $qtyLines
      */
@@ -35,6 +37,7 @@ class ReorderService
         if ($lines === []) {
             throw new InvalidMovement('Nothing to order: every quantity is 0.');
         }
+        ['lines' => $lines, 'top_up' => $topUp] = $this->pallets->topUp($supplier, $lines, $into, $status === PurchaseOrderStatus::Suggested);
         $siteId = $into?->site_id ?? Location::where('type', Location::TYPE_SITE)->where('is_active', true)->orderBy('id')->firstOrFail()->id;
         $today = BusinessDate::today();
 
@@ -43,6 +46,7 @@ class ReorderService
             'expected_date' => $this->expectedDate($supplier, $today),
             'notes' => $notes,
             'lines' => $lines,
+            'pallet_top_up' => $topUp,
         ], $actor, $status);
     }
 

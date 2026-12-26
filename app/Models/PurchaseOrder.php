@@ -28,6 +28,7 @@ class PurchaseOrder extends Model
             'closed_at' => 'datetime',
             'pallet_check' => 'array',
             'pallet_override_at' => 'datetime',
+            'pallet_top_up' => 'array',
             'subtotal' => 'decimal:2',
             'tax_total' => 'decimal:2',
             'total' => 'decimal:2',

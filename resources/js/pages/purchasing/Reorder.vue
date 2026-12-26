@@ -41,6 +41,7 @@ interface Line {
 interface Group {
     supplier: { id: number; name: string; code: string; lead_time_days: number | null; order_days: number[]; review_period_days: number | null; moq_packs: number | null } | null;
     min_order_value: number | null;
+    min_order_pallets: number | null;
     order_value: number;
     meets_min: boolean;
     to_order: number;
@@ -52,6 +53,7 @@ interface Settings {
     safety_z: number;
     default_lead_days: number;
     default_review_days: number;
+    pallet_cover_weeks: number;
     daily_email: boolean;
 }
 
@@ -169,6 +171,10 @@ const saveSettings = () => settingsForm.put(route('reorder.settings'), { preserv
                     <span class="block font-medium">Review period when a supplier has none (days)</span>
                     <input v-model.number="settingsForm.default_review_days" type="number" min="0" class="h-9 w-24 rounded-md border bg-background px-2" />
                 </label>
+                <label>
+                    <span class="block font-medium">Warn when a pallet top-up passes (weeks of stock)</span>
+                    <input v-model.number="settingsForm.pallet_cover_weeks" type="number" min="1" max="52" class="h-9 w-24 rounded-md border bg-background px-2" />
+                </label>
                 <label class="flex items-center gap-2 self-end"><input v-model="settingsForm.daily_email" type="checkbox" /> Email the summary at 7am <span class="text-xs text-muted-foreground">(recipients: Company settings)</span></label>
                 <div class="self-end"><Button type="submit" size="sm" :disabled="settingsForm.processing">Save settings</Button></div>
                 <InputError :message="Object.values(settingsForm.errors)[0]" class="sm:col-span-3" />
@@ -184,6 +190,9 @@ const saveSettings = () => settingsForm.put(route('reorder.settings'), { preserv
                     <span class="ml-auto text-sm tabular-nums">Order value {{ money(groupValue(g)) }}</span>
                     <span v-if="g.min_order_value !== null" class="rounded px-1.5 py-0.5 text-xs" :class="meetsMin(g) ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-200' : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'">
                         {{ meetsMin(g) ? 'meets' : 'below' }} minimum {{ money(g.min_order_value) }}
+                    </span>
+                    <span v-if="g.min_order_pallets" class="text-xs text-muted-foreground">
+                        The draft is topped up to the {{ g.min_order_pallets }}-pallet minimum
                     </span>
                     <Button v-if="can.order && g.supplier" size="sm" :disabled="!orderable(g) || drafting !== null" @click="createDraft(g)">
                         {{ drafting === g.supplier.id ? 'Creating…' : 'Create draft PO' }}

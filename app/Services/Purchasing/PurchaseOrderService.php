@@ -35,7 +35,8 @@ class PurchaseOrderService
      * $actor is null for the scheduled suggestion run.
      *
      * @param  array{supplier_id:int, site_id:int, order_date:string, expected_date?:?string, supplier_ref?:?string, notes?:?string,
-     *               lines: list<array{product_id:int, product_unit_id:int, qty_ordered:int, unit_cost:string|float, tax_rate?:string|float, notes?:?string}>}  $data
+     *               lines: list<array{product_id:int, product_unit_id:int, qty_ordered:int, unit_cost:string|float, tax_rate?:string|float, notes?:?string, suggestion?:array}>,
+     *               pallet_top_up?:?array}  $data  pallet_top_up and suggestion come from reorder suggestions; saving without them keeps what's there
      */
     public function saveDraft(?PurchaseOrder $po, array $data, ?User $actor, ?PurchaseOrderStatus $status = null): PurchaseOrder
     {
@@ -57,6 +58,11 @@ class PurchaseOrderService
 
             $site = Location::findOrFail($data['site_id']);
             $this->assert($site->type === Location::TYPE_SITE, 'Deliver-to must be a site.');
+
+            // An edit keeps the record of what was suggested, unless the PO moves to another supplier.
+            $keep = ! array_key_exists('pallet_top_up', $data) && $po->exists && $po->supplier_id === (int) $data['supplier_id'];
+            $suggested = $keep ? $po->lines()->whereNotNull('suggestion')->get()->keyBy(fn ($l) => "{$l->product_id}-{$l->product_unit_id}") : collect();
+            $po->forceFill(['pallet_top_up' => $keep ? $po->pallet_top_up : ($data['pallet_top_up'] ?? null)]);
 
             // Back to (or still) a draft: any earlier pallet result or override was for other lines.
             $po->forceFill(['pallet_check' => null, 'pallet_override_reason' => null, 'pallet_override_by' => null, 'pallet_override_at' => null]);
@@ -81,6 +87,7 @@ class PurchaseOrderService
                     'tax_rate' => $line['tax_rate'] ?? $product->defaultTaxRate(),
                     'line_subtotal' => bcmul($cost, (string) $qty, 2),
                     'notes' => $line['notes'] ?? null,
+                    'suggestion' => $line['suggestion'] ?? $suggested->pull("{$product->id}-{$unit->id}")?->suggestion,
                     'sort_order' => $i,
                 ]);
             }

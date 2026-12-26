@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import BudgetBar from '@/components/BudgetBar.vue';
 import InputError from '@/components/InputError.vue';
+import LineSuggestionNote from '@/components/LineSuggestion.vue';
 import PalletPanel from '@/components/PalletPanel.vue';
+import PalletTopUpNote from '@/components/PalletTopUpNote.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { type PalletCheck } from '@/lib/pallets';
+import { type LineSuggestion, type PalletCheck, type PalletTopUp } from '@/lib/pallets';
 import { type BreadcrumbItem, type BudgetSummary } from '@/types';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
@@ -23,6 +25,7 @@ interface Line {
     tax_rate: string;
     line_subtotal: string;
     notes: string | null;
+    suggestion: LineSuggestion | null;
     sell_price: number | null;
     gm_percent: number | null;
 }
@@ -58,6 +61,7 @@ const props = defineProps<{
         min_order_value: number | null;
         below_minimum: boolean;
         pallet: PalletCheck | null;
+        pallet_top_up: PalletTopUp | null;
         pallet_blocked: boolean;
         pallet_override: { reason: string; by: string | null; at: string | null } | null;
         lines: Line[];
@@ -194,6 +198,7 @@ const emailStatus = (e: { status: string; error: string | null }) =>
             </p>
 
             <PalletPanel v-if="po.pallet" :check="po.pallet" />
+            <PalletTopUpNote v-if="po.pallet_top_up" :top-up="po.pallet_top_up" />
             <InputError :message="errors.pallet" />
             <div v-if="can.manage && po.status === 'approved' && po.pallet_blocked" class="space-y-2 rounded-lg border border-red-300 p-4 text-sm">
                 <p class="font-semibold text-red-700 dark:text-red-400">
@@ -370,6 +375,7 @@ const emailStatus = (e: { status: string; error: string | null }) =>
                     <tr v-for="l in po.lines" :key="l.id" class="border-b" :class="{ 'bg-red-50 dark:bg-red-950/40': lowMargin(l) }">
                         <td class="py-2">
                             <span class="font-mono">{{ l.product.sku }}</span> {{ l.product.name }}
+                            <LineSuggestionNote v-if="l.suggestion" :suggestion="l.suggestion" :qty-base="l.qty_ordered_base" />
                         </td>
                         <td>{{ l.unit }}{{ l.base_qty_per_unit > 1 ? ` ×${l.base_qty_per_unit}` : '' }}</td>
                         <td class="text-right tabular-nums">

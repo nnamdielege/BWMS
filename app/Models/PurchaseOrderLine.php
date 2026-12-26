@@ -20,6 +20,7 @@ class PurchaseOrderLine extends Model
             'unit_cost' => 'decimal:4',
             'tax_rate' => 'decimal:2',
             'line_subtotal' => 'decimal:2',
+            'suggestion' => 'array',
         ];
     }
 

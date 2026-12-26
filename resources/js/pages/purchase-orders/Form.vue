@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import InputError from '@/components/InputError.vue';
+import LineSuggestionNote from '@/components/LineSuggestion.vue';
 import PalletPanel from '@/components/PalletPanel.vue';
 import PalletTools, { type ExtraCartons } from '@/components/PalletTools.vue';
+import PalletTopUpNote from '@/components/PalletTopUpNote.vue';
 import ProductPicker, { type PickedProduct } from '@/components/ProductPicker.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { postJson, type PalletCheck } from '@/lib/pallets';
+import { postJson, type LineSuggestion, type PalletCheck, type PalletTopUp } from '@/lib/pallets';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 type LineProduct = Pick<PickedProduct, 'id' | 'sku' | 'name' | 'base_unit' | 'avg_cost'> & { units: { id: number; name: string; base_qty: number; purchasable: boolean }[] };
-type Line = { product: LineProduct; product_unit_id: number; qty_ordered: number; unit_cost: string; tax_rate: string | number; notes: string | null };
+type Line = { product: LineProduct; product_unit_id: number; qty_ordered: number; unit_cost: string; tax_rate: string | number; notes: string | null; suggestion?: LineSuggestion | null };
 
 const props = defineProps<{
     po: {
@@ -25,6 +27,7 @@ const props = defineProps<{
         notes: string | null;
         order_date: string;
         expected_date: string | null;
+        pallet_top_up: PalletTopUp | null;
         lines: Line[];
     } | null;
     suppliers: { id: number; name: string; min_order_pallets: number | null }[];
@@ -177,6 +180,7 @@ const submit = () => {
                     @add="addCartons"
                 />
             </PalletPanel>
+            <PalletTopUpNote v-if="po?.pallet_top_up && hasPalletMinimum" :top-up="po.pallet_top_up" />
             <p v-if="palletFailed" class="text-sm text-red-600" role="alert">
                 The pallet figures couldn't be updated.
                 <button type="button" class="underline" @click="loadPallet">Try again</button>
@@ -191,7 +195,9 @@ const submit = () => {
                     </thead>
                     <tbody>
                         <tr v-for="(l, i) in form.lines" :key="i" class="border-b align-top">
-                            <td class="py-2"><span class="font-mono">{{ l.product.sku }}</span> {{ l.product.name }}</td>
+                            <td class="py-2"><span class="font-mono">{{ l.product.sku }}</span> {{ l.product.name }}
+                                <LineSuggestionNote v-if="l.suggestion" :suggestion="l.suggestion" :qty-base="(unitOf(l)?.base_qty ?? 1) * (l.qty_ordered || 0)" />
+                            </td>
                             <td>
                                 <select v-model="l.product_unit_id" class="h-8 rounded-md border bg-background px-1 text-sm">
                                     <option v-for="u in l.product.units.filter((x) => x.purchasable)" :key="u.id" :value="u.id">{{ u.name }}{{ u.base_qty > 1 ? ` ×${u.base_qty}` : '' }}</option>

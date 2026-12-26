@@ -400,9 +400,10 @@ class PalletMinimumTest extends TestCase
         $this->assertSame('unconfirmed', $this->check(['soda' => 156])['status']);
     }
 
-    public function test_suggested_pos_below_the_minimum_are_still_made_but_not_approved()
+    public function test_a_suggested_po_that_cannot_reach_the_minimum_is_still_made_but_not_approved()
     {
-        $this->history($this->products['soda'], 1);
+        $this->products['new'] = $this->product('NEW', null, 12); // no layer type, so it can't be topped up
+        $this->history($this->products['new'], 12);
         $po = app(ReorderService::class)->draftPurchaseOrders()->sole()['po'];
 
         $this->assertSame(PurchaseOrderStatus::Suggested, $po->status);

@@ -95,10 +95,13 @@ class PurchaseOrderController extends Controller
             return back()->with('success', 'Nothing to order: no suggested POs needed.');
         }
         $below = $results->where('below_minimum', true)->count();
+        $filled = $results->filter(fn ($r) => ($r['po']->pallet_top_up['status'] ?? null) === 'filled' && $r['action'] !== 'cancelled')->count();
+        $short = $results->filter(fn ($r) => ($r['po']->pallet_top_up['status'] ?? null) === 'not_filled' && $r['action'] !== 'cancelled')->count();
         $parts = collect(['created', 'updated', 'cancelled'])->filter(fn ($a) => $counts[$a] ?? 0)->map(fn ($a) => "{$counts[$a]} {$a}")->implode(', ');
 
         return redirect()->route('purchase-orders.index', ['status' => 'suggested'])
-            ->with('success', "Suggested POs: {$parts}.".($below ? " {$below} below the supplier's minimum order." : ''));
+            ->with('success', "Suggested POs: {$parts}.".($below ? " {$below} below the supplier's minimum order." : '')
+                .($filled ? " {$filled} topped up to the pallet minimum." : '').($short ? " {$short} couldn't be topped up to the pallet minimum: open it to see why." : ''));
     }
 
     public function approve(ApprovePurchaseOrderRequest $request, PurchaseOrder $purchaseOrder): RedirectResponse
@@ -186,6 +189,7 @@ class PurchaseOrderController extends Controller
                 'min_order_value' => $min,
                 'below_minimum' => $min !== null && (float) $po->subtotal < $min,
                 'pallet' => $pallet,
+                'pallet_top_up' => $this->palletTopUp($po, $pallet),
                 'pallet_blocked' => $palletOpen && $pallet !== null && $pallet['status'] !== PalletCalculator::MET,
                 'pallet_override' => $po->pallet_override_reason === null ? null : [
                     'reason' => $po->pallet_override_reason, 'by' => $po->palletOverrider?->name, 'at' => $po->pallet_override_at?->toIso8601String(),
@@ -204,6 +208,7 @@ class PurchaseOrderController extends Controller
                     'tax_rate' => $l->tax_rate,
                     'line_subtotal' => $l->line_subtotal,
                     'notes' => $l->notes,
+                    'suggestion' => $l->suggestion,
                 ]),
                 'receipts' => $po->receipts->map(fn (Receipt $r) => [
                     'id' => $r->id,
@@ -349,6 +354,14 @@ class PurchaseOrderController extends Controller
         ];
     }
 
+    /** What the suggestion added to reach the pallet minimum, or why it couldn't, unless it has been met since. */
+    private function palletTopUp(PurchaseOrder $po, ?array $check): ?array
+    {
+        $met = $check === null || $check['status'] === PalletCalculator::MET;
+
+        return ($po->pallet_top_up['status'] ?? null) === 'not_filled' && $met ? null : $po->pallet_top_up;
+    }
+
     /** The reason for going below the pallet minimum, only when the override is ticked. */
     private function palletReason(Request $request): ?string
     {
@@ -365,9 +378,10 @@ class PurchaseOrderController extends Controller
                 ...$po->only(['id', 'number', 'supplier_id', 'site_id', 'supplier_ref', 'notes']),
                 'order_date' => $po->order_date->toDateString(),
                 'expected_date' => $po->expected_date?->toDateString(),
+                'pallet_top_up' => $this->palletTopUp($po, $this->pallets->forPurchaseOrder($po)),
                 'lines' => $po->lines->map(fn (PurchaseOrderLine $l) => [
                     'product' => $l->product, 'product_unit_id' => $l->product_unit_id, 'qty_ordered' => $l->qty_ordered,
-                    'unit_cost' => $l->unit_cost, 'tax_rate' => $l->tax_rate, 'notes' => $l->notes,
+                    'unit_cost' => $l->unit_cost, 'tax_rate' => $l->tax_rate, 'notes' => $l->notes, 'suggestion' => $l->suggestion,
                 ]),
             ] : null,
             'suppliers' => Supplier::where('is_active', true)->orderBy('name')->get(['id', 'name', 'min_order_pallets']),

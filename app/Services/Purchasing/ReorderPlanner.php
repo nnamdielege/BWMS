@@ -70,7 +70,7 @@ class ReorderPlanner
      * A line may name the pack to buy in (product_unit_id) instead.
      *
      * @param  list<array{product_id: int, qty_base: int, product_unit_id?: int}>  $lines
-     * @return list<array{product_id: int, product_unit_id: int, qty_ordered: int, unit_cost: string}>
+     * @return list<array{product_id: int, product_unit_id: int, qty_ordered: int, unit_cost: string, base_qty: int, pack: string}>
      */
     public function draftLines(array $lines): array
     {
@@ -92,6 +92,8 @@ class ReorderPlanner
                 'product_unit_id' => $unit->id,
                 'qty_ordered' => (int) ceil($line['qty_base'] / max(1, $unit->base_qty)),
                 'unit_cost' => $last ?? number_format((float) $product->avg_cost * $unit->base_qty, 4, '.', ''),
+                'base_qty' => $unit->base_qty,
+                'pack' => $unit->name.($unit->base_qty > 1 ? " ×{$unit->base_qty}" : ''),
             ];
         }
 
@@ -108,7 +110,7 @@ class ReorderPlanner
     {
         $settings = Setting::reorder();
         [$tz, $today, $from] = $this->window();
-        $onOrderStatuses = array_filter(self::ON_ORDER_STATUSES, fn ($s) => ! (($filters['exclude_suggested'] ?? false) && $s === PurchaseOrderStatus::Suggested));
+        $onOrderStatuses = $this->onOrderStatuses($filters['exclude_suggested'] ?? false);
 
         $products = Product::query()->where('is_active', true)->where('is_stock_tracked', true)->where('sell_channels', '!=', 'none')
             ->when($filters['range_id'] ?? null, fn ($q, $r) => $q->where('range_id', $r))
@@ -152,6 +154,7 @@ class ReorderPlanner
                 'supplier' => $supplier ? ['id' => $supplier->id, 'name' => $supplier->name, 'code' => $supplier->code, 'lead_time_days' => $supplier->lead_time_days,
                     'order_days' => $supplier->orderDays(), 'review_period_days' => $supplier->review_period_days, 'moq_packs' => $supplier->moq_packs] : null,
                 'min_order_value' => $min,
+                'min_order_pallets' => $supplier?->min_order_pallets,
                 'order_value' => $value,
                 'meets_min' => $min === null || $value >= $min,
                 'to_order' => $lines->where('suggest_base', '>', 0)->count(),
@@ -164,15 +167,16 @@ class ReorderPlanner
 
     /**
      * What each product's stock cover is worked out from, in base units: available, on open POs
-     * (leaving out $exceptPo, the one being edited) and average daily sales.
+     * (leaving out $exceptPo, the one being edited, and with $excludeSuggested every suggested PO, as
+     * build() does) and average daily sales.
      *
      * @param  list<int>  $ids
      * @return array<int, array{available: int, on_order: int, daily: float}>
      */
-    public function stockCover(array $ids, ?int $exceptPo = null): array
+    public function stockCover(array $ids, ?int $exceptPo = null, bool $excludeSuggested = false): array
     {
         $available = $this->availability->availableMany($ids);
-        $onOrder = $this->onOrder($ids, self::ON_ORDER_STATUSES, $exceptPo);
+        $onOrder = $this->onOrder($ids, $this->onOrderStatuses($excludeSuggested), $exceptPo);
         $daily = $this->dailyVelocity($ids);
 
         $out = [];
@@ -181,6 +185,19 @@ class ReorderPlanner
         }
 
         return $out;
+    }
+
+    /**
+     * Who each product is bought from: its preferred supplier, else the supplier of its last PO, else null.
+     *
+     * @param  Collection<int, Product>  $products
+     * @return array<int, ?int> product id => supplier id
+     */
+    public function supplierIds(Collection $products): array
+    {
+        $last = $this->lastPurchase($products->pluck('id')->all());
+
+        return $products->mapWithKeys(fn (Product $p) => [$p->id => $p->supplier_id ?? $last[$p->id]['supplier_id'] ?? null])->all();
     }
 
     /** Products whose latest PO (cancelled ones aside) was to this supplier. @return list<int> */
@@ -279,6 +296,12 @@ class ReorderPlanner
         }
 
         return $series;
+    }
+
+    /** @return list<PurchaseOrderStatus> */
+    private function onOrderStatuses(bool $excludeSuggested): array
+    {
+        return array_values(array_filter(self::ON_ORDER_STATUSES, fn ($s) => ! ($excludeSuggested && $s === PurchaseOrderStatus::Suggested)));
     }
 
     /** Ordered on open POs and not yet received, base units. @return Collection<int, int> product id => qty */

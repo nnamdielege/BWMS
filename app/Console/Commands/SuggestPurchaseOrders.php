@@ -32,6 +32,11 @@ class SuggestPurchaseOrders extends Command
             $po = $r['po'];
             $this->line(sprintf('%-9s %s  %s  $%s ex GST%s', $r['action'], $po->number, $po->supplier->name, number_format((float) $po->subtotal, 2),
                 $r['below_minimum'] ? '  (below the $'.number_format($r['min_order_value'], 2).' minimum)' : ''));
+            $topUp = $r['action'] === 'cancelled' ? null : $po->pallet_top_up;
+            if ($topUp) {
+                $this->line($topUp['status'] === 'filled' ? "          {$topUp['cartons']} carton(s) added to reach the pallet minimum."
+                    : '          Not topped up to the pallet minimum: '.implode(' ', $topUp['reasons']));
+            }
         }
         Audit::record('purchase_orders_suggested', meta: ['source' => 'command'] + $results->countBy('action')->all());
         $this->info($results->isEmpty() ? 'Nothing to order.' : "{$results->count()} suggested PO(s) processed.");
