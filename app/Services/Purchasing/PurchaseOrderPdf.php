@@ -4,6 +4,7 @@ namespace App\Services\Purchasing;
 
 use App\Models\PurchaseOrder;
 use App\Models\Setting;
+use App\Services\Purchasing\Pallets\PalletCalculator;
 use App\Support\Branding;
 use Mpdf\Config\ConfigVariables;
 use Mpdf\Config\FontVariables;
@@ -17,6 +18,8 @@ use Mpdf\Output\Destination;
  */
 class PurchaseOrderPdf
 {
+    public function __construct(private PalletCalculator $pallets) {}
+
     public function render(PurchaseOrder $po): string
     {
         $po->loadMissing(['supplier', 'site', 'lines.product', 'lines.unit']);
@@ -44,11 +47,24 @@ class PurchaseOrderPdf
 
         $mpdf->WriteHTML(view('pdf.purchase-order', [
             'po' => $po,
+            'pallet' => $this->pallet($po),
             'company' => Setting::all_(),
             'logoPath' => Branding::logoPath(),
         ])->render());
 
         return $mpdf->Output('', Destination::STRING_RETURN);
+    }
+
+    /**
+     * Cartons, layers and pallets to print: worked out for a draft, else as recorded when it was
+     * approved. A PO sent without a recorded result prints as it always has. Left out when some
+     * product couldn't be counted, since the figures would be wrong.
+     */
+    private function pallet(PurchaseOrder $po): ?array
+    {
+        $check = $po->status->canApprove() ? $this->pallets->forPurchaseOrder($po) : $po->pallet_check;
+
+        return $check !== null && $check['problems'] === [] && $check['total_cartons'] > 0 ? $check : null;
     }
 
     public function filename(PurchaseOrder $po): string

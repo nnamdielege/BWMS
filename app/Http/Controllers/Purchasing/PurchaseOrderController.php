@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ApprovePurchaseOrderRequest;
 use App\Jobs\SendPurchaseOrderEmail;
 use App\Models\Location;
+use App\Models\ProductUnit;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderEmail;
 use App\Models\PurchaseOrderLine;
@@ -14,6 +15,9 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Services\Purchasing\OverBudget;
+use App\Services\Purchasing\Pallets\PalletCalculator;
+use App\Services\Purchasing\Pallets\PalletFill;
+use App\Services\Purchasing\Pallets\PalletMinimumNotMet;
 use App\Services\Purchasing\PurchaseOrderPdf;
 use App\Services\Purchasing\PurchaseOrderService;
 use App\Services\Purchasing\PurchasingBudgetService;
@@ -23,6 +27,7 @@ use App\Services\Reports\PackPricing;
 use App\Services\Stock\Exceptions\StockException;
 use App\Support\Audit;
 use App\Support\BusinessDate;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
@@ -33,7 +38,7 @@ use Inertia\Response;
 
 class PurchaseOrderController extends Controller
 {
-    public function __construct(private PurchaseOrderService $orders, private PurchasingBudgetService $budgets) {}
+    public function __construct(private PurchaseOrderService $orders, private PurchasingBudgetService $budgets, private PalletCalculator $pallets) {}
 
     public function index(Request $request): Response
     {
@@ -99,7 +104,9 @@ class PurchaseOrderController extends Controller
     public function approve(ApprovePurchaseOrderRequest $request, PurchaseOrder $purchaseOrder): RedirectResponse
     {
         try {
-            $po = $this->orders->approve($purchaseOrder, $request->user(), $request->boolean('override'), $request->input('override_reason'));
+            $po = $this->orders->approve($purchaseOrder, $request->user(), $request->boolean('override'), $request->input('override_reason'), $this->palletReason($request));
+        } catch (PalletMinimumNotMet $e) {
+            throw ValidationException::withMessages(['pallet' => $e->getMessage()]);
         } catch (OverBudget $e) {
             throw ValidationException::withMessages(['budget' => $e->getMessage()]);
         } catch (StockException $e) {
@@ -149,8 +156,11 @@ class PurchaseOrderController extends Controller
     {
         $po = $purchaseOrder->load(['supplier', 'site', 'lines.product.units', 'lines.product.channelListings', 'lines.unit:id,name,base_qty',
             'receipts.receiver:id,name', 'receipts.lines.location.parent', 'receipts.lines.batch', 'emails.queuer:id,name', 'creator:id,name',
-            'approver:id,name', 'payer:id,name']);
+            'approver:id,name', 'payer:id,name', 'palletOverrider:id,name']);
         $user = $request->user();
+        // Worked out live until it's approved (or sent) with a result; after that, what was recorded then.
+        $palletOpen = $po->status->canApprove() || ($po->status === PurchaseOrderStatus::Approved && $po->pallet_check === null);
+        $pallet = $palletOpen ? $this->pallets->forPurchaseOrder($po) : $po->pallet_check;
         $min = $po->supplier->min_order_value !== null ? (float) $po->supplier->min_order_value : null;
 
         return Inertia::render('purchase-orders/Show', [
@@ -175,6 +185,11 @@ class PurchaseOrderController extends Controller
                 'paid_by' => $po->payer?->name,
                 'min_order_value' => $min,
                 'below_minimum' => $min !== null && (float) $po->subtotal < $min,
+                'pallet' => $pallet,
+                'pallet_blocked' => $palletOpen && $pallet !== null && $pallet['status'] !== PalletCalculator::MET,
+                'pallet_override' => $po->pallet_override_reason === null ? null : [
+                    'reason' => $po->pallet_override_reason, 'by' => $po->palletOverrider?->name, 'at' => $po->pallet_override_at?->toIso8601String(),
+                ],
                 'lines' => $po->lines->map(fn (PurchaseOrderLine $l) => [
                     'id' => $l->id,
                     'product' => $l->product->only(['id', 'sku', 'name', 'base_unit', 'is_batch_tracked']),
@@ -217,6 +232,7 @@ class PurchaseOrderController extends Controller
                 'receive' => $user->can('receiving.perform') && $po->status->canReceive(),
                 'edit' => $user->can('purchase_orders.manage') && $po->status->isEditable(),
                 'approve' => $user->can('purchase_orders.manage') && $po->status->canApprove(),
+                'override_minimum' => $user->can('purchase_orders.override_minimum'),
                 'pay' => $user->can('purchase_orders.manage') && $po->paid_at === null && in_array($po->status, PurchaseOrderStatus::PAYABLE, true),
             ],
             // This week's position; for a PO awaiting approval, also whether approving it would go over.
@@ -238,12 +254,13 @@ class PurchaseOrderController extends Controller
 
     public function markSent(Request $request, PurchaseOrder $purchaseOrder): RedirectResponse
     {
-        $this->guard(fn () => $this->orders->markSent($purchaseOrder, $request->user()));
+        $request->validate(ApprovePurchaseOrderRequest::palletRules(), ApprovePurchaseOrderRequest::palletMessages());
+        $this->guard(fn () => $this->orders->markSent($purchaseOrder, $request->user(), $this->palletReason($request)));
 
         return back()->with('success', "{$purchaseOrder->number} marked as sent.");
     }
 
-    /** Queue the PO email (PDF attached by the job). A draft PO becomes "sent". */
+    /** Queue the PO email (PDF attached by the job). An approved PO becomes "sent". */
     public function email(Request $request, PurchaseOrder $purchaseOrder): RedirectResponse
     {
         $data = $request->validate([
@@ -252,9 +269,10 @@ class PurchaseOrderController extends Controller
             'subject' => ['required', 'string', 'max:255'],
             'message' => ['nullable', 'string', 'max:5000'],
         ]);
+        $request->validate(ApprovePurchaseOrderRequest::palletRules(), ApprovePurchaseOrderRequest::palletMessages());
         abort_if(in_array($purchaseOrder->status, [PurchaseOrderStatus::Cancelled], true), 422, 'Cancelled POs cannot be emailed.');
 
-        $this->guard(fn () => $this->orders->markSent($purchaseOrder, $request->user()));
+        $this->guard(fn () => $this->orders->markSent($purchaseOrder, $request->user(), $this->palletReason($request)));
         $email = $purchaseOrder->emails()->create($data + ['queued_by' => $request->user()->id, 'status' => 'queued']);
         SendPurchaseOrderEmail::dispatch($email);
 
@@ -296,6 +314,47 @@ class PurchaseOrderController extends Controller
         ]);
     }
 
+    /** The PO form's pallet panel: the lines as typed, nothing saved. */
+    public function palletPreview(Request $request): JsonResponse
+    {
+        [$supplier, $lines] = $this->palletInput($request);
+
+        return response()->json(['pallet' => $this->pallets->check($supplier, $lines)]);
+    }
+
+    /** "Fill pallet" on the PO form: suggestions only, nothing saved. */
+    public function palletFill(Request $request, PalletFill $fill): JsonResponse
+    {
+        [$supplier, $lines, $po] = $this->palletInput($request);
+
+        return response()->json($fill->suggest($supplier, $lines, $po) ?? abort(422, 'This supplier has no pallet minimum.'));
+    }
+
+    /** @return array{0: Supplier, 1: list<array{product_id: int, qty_base: int}>, 2: ?PurchaseOrder} */
+    private function palletInput(Request $request): array
+    {
+        $data = $request->validate([
+            'supplier_id' => ['required', 'integer', 'exists:suppliers,id'],
+            'purchase_order_id' => ['nullable', 'integer', 'exists:purchase_orders,id'],
+            'lines' => ['present', 'array', 'max:200'],
+            'lines.*.product_unit_id' => ['required', 'integer', 'exists:product_units,id'],
+            'lines.*.qty_ordered' => ['nullable', 'integer', 'min:0', 'max:1000000'], // blank while it's being typed
+        ]);
+        $units = ProductUnit::whereIn('id', array_column($data['lines'], 'product_unit_id'))->get()->keyBy('id');
+
+        return [
+            Supplier::findOrFail($data['supplier_id']),
+            array_map(fn ($l) => ['product_id' => $units[$l['product_unit_id']]->product_id, 'qty_base' => $units[$l['product_unit_id']]->toBase((int) ($l['qty_ordered'] ?? 0))], $data['lines']),
+            isset($data['purchase_order_id']) ? PurchaseOrder::find($data['purchase_order_id']) : null,
+        ];
+    }
+
+    /** The reason for going below the pallet minimum, only when the override is ticked. */
+    private function palletReason(Request $request): ?string
+    {
+        return $request->boolean('pallet_override') ? $request->input('pallet_override_reason') : null;
+    }
+
     /** @return array<string, mixed> */
     private function formProps(?PurchaseOrder $po): array
     {
@@ -311,7 +370,7 @@ class PurchaseOrderController extends Controller
                     'unit_cost' => $l->unit_cost, 'tax_rate' => $l->tax_rate, 'notes' => $l->notes,
                 ]),
             ] : null,
-            'suppliers' => Supplier::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'suppliers' => Supplier::where('is_active', true)->orderBy('name')->get(['id', 'name', 'min_order_pallets']),
             'sites' => Location::where('type', Location::TYPE_SITE)->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'today' => BusinessDate::today(),
         ];
@@ -341,6 +400,8 @@ class PurchaseOrderController extends Controller
     {
         try {
             return $fn();
+        } catch (PalletMinimumNotMet $e) {
+            throw ValidationException::withMessages(['pallet' => $e->getMessage()]);
         } catch (StockException $e) {
             throw ValidationException::withMessages(['po' => $e->getMessage()]);
         }

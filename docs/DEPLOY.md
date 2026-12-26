@@ -51,6 +51,13 @@ and binary logging is enabled`).
       php artisan config:cache && php artisan route:cache && php artisan view:cache
       php artisan queue:restart
       ```
+- [ ] Greenstone pallet minimum, once. Set-up doesn't block any PO; only `--activate` turns the minimum on:
+      ```bash
+      php artisan pallets:setup-greenstone --dry-run              # then without --dry-run: loads the spec and layer types
+      php artisan pallets:list-products                           # read-only: proposed layer types and carton packs, for approval
+      # assign the approved products on the supplier page (Pallet & minimum order)
+      php artisan pallets:setup-greenstone --activate --dry-run   # stops if any product is missing; then without --dry-run
+      ```
 - [ ] First admin: `php artisan bwms:invite-admin <email> "<name>"`, open the
       printed link, set a password, set up two-factor (required for admins).
 

@@ -40,10 +40,11 @@ class SupplierController extends Controller
         return redirect()->route('suppliers.edit', $supplier)->with('success', "Supplier {$supplier->name} created.");
     }
 
-    public function edit(Supplier $supplier): Response
+    public function edit(Supplier $supplier, SupplierPalletController $pallets): Response
     {
         return Inertia::render('suppliers/Form', [
             'supplier' => $supplier,
+            'pallets' => $pallets->props($supplier),
             'recentOrders' => $supplier->purchaseOrders()->latest('id')->limit(10)->get(['id', 'number', 'status', 'order_date', 'total']),
         ]);
     }

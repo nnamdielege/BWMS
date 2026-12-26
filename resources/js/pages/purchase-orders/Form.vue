@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import InputError from '@/components/InputError.vue';
+import PalletPanel from '@/components/PalletPanel.vue';
+import PalletTools, { type ExtraCartons } from '@/components/PalletTools.vue';
 import ProductPicker, { type PickedProduct } from '@/components/ProductPicker.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { postJson, type PalletCheck } from '@/lib/pallets';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 type LineProduct = Pick<PickedProduct, 'id' | 'sku' | 'name' | 'base_unit' | 'avg_cost'> & { units: { id: number; name: string; base_qty: number; purchasable: boolean }[] };
 type Line = { product: LineProduct; product_unit_id: number; qty_ordered: number; unit_cost: string; tax_rate: string | number; notes: string | null };
@@ -24,7 +27,7 @@ const props = defineProps<{
         expected_date: string | null;
         lines: Line[];
     } | null;
-    suppliers: { id: number; name: string }[];
+    suppliers: { id: number; name: string; min_order_pallets: number | null }[];
     sites: { id: number; name: string }[];
     today: string;
 }>();
@@ -59,6 +62,74 @@ const unitOf = (l: Line) => l.product.units.find((u) => u.id === l.product_unit_
 const lineTotal = (l: Line) => (Number(l.unit_cost) || 0) * (l.qty_ordered || 0);
 const subtotal = computed(() => form.lines.reduce((s, l) => s + lineTotal(l), 0));
 const gst = computed(() => form.lines.reduce((s, l) => s + (lineTotal(l) * Number(l.tax_rate || 0)) / 100, 0));
+
+// Pallet panel, for suppliers with a pallet minimum. The server does the counting, on the lines as typed.
+const hasPalletMinimum = computed(() => !!props.suppliers.find((s) => s.id === form.supplier_id)?.min_order_pallets);
+const palletRequest = computed(() => ({
+    supplier_id: form.supplier_id,
+    purchase_order_id: props.po?.id ?? null,
+    lines: form.lines.map((l) => ({
+        product_unit_id: l.product_unit_id,
+        qty_ordered: Number.isInteger(l.qty_ordered) && l.qty_ordered > 0 ? l.qty_ordered : null,
+    })),
+}));
+const pallet = ref<PalletCheck | null>(null);
+const palletStale = ref(false);
+const palletFailed = ref(false);
+let palletTimer: ReturnType<typeof setTimeout> | undefined;
+let palletRun = 0;
+const loadPallet = async () => {
+    const run = ++palletRun; // only the latest answer counts
+    try {
+        const res = await postJson<{ pallet: PalletCheck | null }>(route('purchase-orders.pallet-preview'), palletRequest.value);
+        if (run !== palletRun) return;
+        pallet.value = res.pallet;
+        palletStale.value = palletFailed.value = false;
+    } catch {
+        if (run === palletRun) palletFailed.value = true;
+    }
+};
+watch(
+    () => JSON.stringify(palletRequest.value),
+    () => {
+        clearTimeout(palletTimer);
+        palletRun++;
+        if (!hasPalletMinimum.value) {
+            pallet.value = null;
+            palletStale.value = palletFailed.value = false;
+            return;
+        }
+        palletStale.value = true;
+        palletTimer = setTimeout(loadPallet, 300);
+    },
+    { immediate: true },
+);
+onBeforeUnmount(() => clearTimeout(palletTimer));
+
+/** Add cartons to the lines: to the product's own line when its pack makes up whole cartons, else on a new line. */
+const addCartons = (extras: ExtraCartons[]) => {
+    for (const e of extras) {
+        const base = e.cartons * e.cartonBase;
+        const line = form.lines.find((l) => l.product.id === e.product.id && e.cartonBase % (unitOf(l)?.base_qty ?? 1) === 0);
+        if (line) {
+            line.qty_ordered = (Number(line.qty_ordered) || 0) + base / (unitOf(line)?.base_qty ?? 1);
+            continue;
+        }
+        const buyable = e.product.units.filter((u) => u.purchasable && e.cartonBase % u.base_qty === 0).sort((a, b) => b.base_qty - a.base_qty);
+        const unit = buyable.find((u) => u.id === e.unitId) ?? buyable[0];
+        if (!unit) continue; // no pack to buy whole cartons in; the panel still shows what's missing
+        const like = form.lines.find((l) => l.product.id === e.product.id);
+        const perBase = like ? Number(like.unit_cost) / (unitOf(like)?.base_qty ?? 1) : Number(e.product.avg_cost);
+        form.lines.push({
+            product: e.product,
+            product_unit_id: unit.id,
+            qty_ordered: base / unit.base_qty,
+            unit_cost: e.unitCost !== undefined && unit.id === e.unitId ? Number(e.unitCost).toFixed(2) : (perBase * unit.base_qty).toFixed(2),
+            tax_rate: like?.tax_rate ?? e.taxRate ?? 10,
+            notes: null,
+        });
+    }
+};
 const errors = computed(() => usePage().props.errors as Record<string, string>);
 
 const submit = () => {
@@ -96,6 +167,20 @@ const submit = () => {
                 <div class="grid gap-1"><Label>Order date</Label><Input v-model="form.order_date" type="date" required /></div>
                 <div class="grid gap-1"><Label>Required by</Label><Input v-model="form.expected_date" type="date" /><InputError :message="form.errors.expected_date" /></div>
             </div>
+
+            <PalletPanel v-if="pallet" :check="pallet" :stale="palletStale">
+                <PalletTools
+                    v-if="!palletStale"
+                    :check="pallet"
+                    :products="form.lines.map((l) => l.product)"
+                    :request="palletRequest"
+                    @add="addCartons"
+                />
+            </PalletPanel>
+            <p v-if="palletFailed" class="text-sm text-red-600" role="alert">
+                The pallet figures couldn't be updated.
+                <button type="button" class="underline" @click="loadPallet">Try again</button>
+            </p>
 
             <section class="space-y-2">
                 <h2 class="font-semibold">Lines</h2>

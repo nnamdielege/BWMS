@@ -67,7 +67,9 @@ class ReorderPlanner
      * (its order multiple's pack, else the default purchase pack, else the largest), rounded up to whole
      * packs, at the last PO cost for that pack, else avg_cost × pack. Zero quantities are left out.
      *
-     * @param  list<array{product_id: int, qty_base: int}>  $lines
+     * A line may name the pack to buy in (product_unit_id) instead.
+     *
+     * @param  list<array{product_id: int, qty_base: int, product_unit_id?: int}>  $lines
      * @return list<array{product_id: int, product_unit_id: int, qty_ordered: int, unit_cost: string}>
      */
     public function draftLines(array $lines): array
@@ -79,7 +81,7 @@ class ReorderPlanner
                 continue;
             }
             $product = $products[$line['product_id']];
-            $unit = $this->purchaseUnit($product);
+            $unit = isset($line['product_unit_id']) ? $product->units->firstWhere('id', $line['product_unit_id']) : $this->purchaseUnit($product);
             if (! $unit) {
                 throw new InvalidMovement("{$product->sku} has no pack it can be bought in.");
             }
@@ -121,11 +123,7 @@ class ReorderPlanner
         [$sold, $sources] = $this->sales($ids, $from, $today, $tz);
         $stockOut = $this->stockOutDays($ids, $from, $today, $tz);
         $available = $this->availability->availableMany($ids);
-        $onOrder = PurchaseOrderLine::query()->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.purchase_order_id')
-            ->whereIn('purchase_orders.status', PurchaseOrderStatus::values($onOrderStatuses))
-            ->whereIn('purchase_order_lines.product_id', $ids)->groupBy('purchase_order_lines.product_id')
-            ->selectRaw('purchase_order_lines.product_id, SUM(GREATEST(0, CAST(qty_ordered_base AS SIGNED) - CAST(qty_received_base AS SIGNED))) AS qty')
-            ->pluck('qty', 'product_id');
+        $onOrder = $this->onOrder($ids, $onOrderStatuses);
 
         $rows = [];
         foreach ($products as $p) {
@@ -162,6 +160,35 @@ class ReorderPlanner
         })->sortBy(fn ($g) => $g['supplier'] ? '0'.$g['supplier']['name'] : '1')->values()->all();
 
         return ['groups' => $groups, 'settings' => $settings, 'today' => $today->toDateString()];
+    }
+
+    /**
+     * What each product's stock cover is worked out from, in base units: available, on open POs
+     * (leaving out $exceptPo, the one being edited) and average daily sales.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array{available: int, on_order: int, daily: float}>
+     */
+    public function stockCover(array $ids, ?int $exceptPo = null): array
+    {
+        $available = $this->availability->availableMany($ids);
+        $onOrder = $this->onOrder($ids, self::ON_ORDER_STATUSES, $exceptPo);
+        $daily = $this->dailyVelocity($ids);
+
+        $out = [];
+        foreach ($ids as $id) {
+            $out[$id] = ['available' => (int) ($available[$id] ?? 0), 'on_order' => (int) ($onOrder[$id] ?? 0), 'daily' => $daily[$id] ?? 0.0];
+        }
+
+        return $out;
+    }
+
+    /** Products whose latest PO (cancelled ones aside) was to this supplier. @return list<int> */
+    public function productsLastBoughtFrom(int $supplierId): array
+    {
+        $ids = PurchaseOrderLine::whereHas('purchaseOrder', fn ($q) => $q->where('supplier_id', $supplierId))->distinct()->pluck('product_id')->all();
+
+        return array_keys(array_filter($this->lastPurchase($ids), fn ($last) => $last['supplier_id'] === $supplierId));
     }
 
     /** Products that will run out before their next delivery could arrive. */
@@ -252,6 +279,17 @@ class ReorderPlanner
         }
 
         return $series;
+    }
+
+    /** Ordered on open POs and not yet received, base units. @return Collection<int, int> product id => qty */
+    private function onOrder(array $ids, array $statuses, ?int $exceptPo = null): Collection
+    {
+        return PurchaseOrderLine::query()->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.purchase_order_id')
+            ->whereIn('purchase_orders.status', PurchaseOrderStatus::values($statuses))
+            ->when($exceptPo, fn ($q) => $q->where('purchase_orders.id', '!=', $exceptPo))
+            ->whereIn('purchase_order_lines.product_id', $ids)->groupBy('purchase_order_lines.product_id')
+            ->selectRaw('purchase_order_lines.product_id, SUM(GREATEST(0, CAST(qty_ordered_base AS SIGNED) - CAST(qty_received_base AS SIGNED))) AS qty')
+            ->pluck('qty', 'product_id');
     }
 
     /** The pack it's bought in: the supplier pack when there's a purchasable unit that size, else the default purchase pack. */

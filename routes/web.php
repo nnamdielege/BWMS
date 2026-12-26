@@ -30,6 +30,7 @@ use App\Http\Controllers\Purchasing\ReceiptController;
 use App\Http\Controllers\Purchasing\ReorderController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierCreditController;
+use App\Http\Controllers\Purchasing\SupplierPalletController;
 use App\Http\Controllers\RangeController;
 use App\Http\Controllers\Reports\Insights;
 use App\Http\Controllers\Reports\MarginReportController;
@@ -158,6 +159,11 @@ Route::middleware(['auth', 'active', '2fa.admin'])->group(function () {
     Route::post('suppliers', [SupplierController::class, 'store'])->middleware('can:suppliers.manage')->name('suppliers.store');
     Route::get('suppliers/{supplier}/edit', [SupplierController::class, 'edit'])->middleware('can:suppliers.view')->name('suppliers.edit');
     Route::put('suppliers/{supplier}', [SupplierController::class, 'update'])->middleware('can:suppliers.manage')->name('suppliers.update');
+    // Pallet & minimum order (supplier page).
+    Route::post('suppliers/{supplier}/pallet-specs', [SupplierPalletController::class, 'storeSpec'])->middleware('can:suppliers.manage')->name('suppliers.pallet-specs.store');
+    Route::put('suppliers/{supplier}/pallet-specs/{spec}', [SupplierPalletController::class, 'updateSpec'])->middleware('can:suppliers.manage')->name('suppliers.pallet-specs.update');
+    Route::put('suppliers/{supplier}/pallet-minimum', [SupplierPalletController::class, 'minimum'])->middleware('can:suppliers.manage')->name('suppliers.pallet-minimum');
+    Route::put('suppliers/{supplier}/pallet-assignments', [SupplierPalletController::class, 'assign'])->middleware('can:suppliers.manage')->name('suppliers.pallet-assignments');
 
     // Reorder suggestions: anyone who sees POs; drafts and settings need purchase_orders.manage.
     Route::get('purchasing/reorder', [ReorderController::class, 'index'])->middleware('can:purchase_orders.view')->name('reorder.index');
@@ -173,6 +179,9 @@ Route::middleware(['auth', 'active', '2fa.admin'])->group(function () {
     Route::get('purchasing/supplier-credits', [SupplierCreditController::class, 'index'])->middleware('can:purchase_orders.view')->name('supplier-credits.index');
     Route::post('purchasing/supplier-credits/{credit}/received', [SupplierCreditController::class, 'receive'])->middleware('can:purchase_orders.manage')->name('supplier-credits.receive');
     Route::post('purchase-orders/suggest', [PurchaseOrderController::class, 'suggest'])->middleware('can:purchase_orders.manage')->name('purchase-orders.suggest');
+    // The PO form's pallet panel and "Fill pallet": calculations only, nothing is saved.
+    Route::post('purchase-orders/pallet-preview', [PurchaseOrderController::class, 'palletPreview'])->middleware('can:purchase_orders.manage')->name('purchase-orders.pallet-preview');
+    Route::post('purchase-orders/pallet-fill', [PurchaseOrderController::class, 'palletFill'])->middleware('can:purchase_orders.manage')->name('purchase-orders.pallet-fill');
 
     Route::get('purchase-orders', [PurchaseOrderController::class, 'index'])->middleware('can:purchase_orders.view')->name('purchase-orders.index');
     Route::get('purchase-orders/create', [PurchaseOrderController::class, 'create'])->middleware('can:purchase_orders.manage')->name('purchase-orders.create');

@@ -45,6 +45,9 @@ final class Permissions
 
     public const PURCHASE_ORDERS_MANAGE = 'purchase_orders.manage';
 
+    /** Approve or send a PO below the supplier's pallet minimum, with a reason. Managers and admins. */
+    public const PURCHASE_ORDERS_OVERRIDE_MINIMUM = 'purchase_orders.override_minimum';
+
     public const RECEIVING_PERFORM = 'receiving.perform';
 
     public const ORDERS_VIEW = 'orders.view';
@@ -102,7 +105,7 @@ final class Permissions
                 self::USERS_VIEW, self::AUDIT_VIEW,
                 self::PRODUCTS_MANAGE, self::BARCODES_CAPTURE, self::LOCATIONS_MANAGE,
                 self::STOCK_ADJUST, self::STOCK_TRANSFER, self::STOCKTAKES_COUNT, self::STOCKTAKES_MANAGE,
-                self::SUPPLIERS_MANAGE, self::PURCHASE_ORDERS_MANAGE, self::RECEIVING_PERFORM,
+                self::SUPPLIERS_MANAGE, self::PURCHASE_ORDERS_MANAGE, self::PURCHASE_ORDERS_OVERRIDE_MINIMUM, self::RECEIVING_PERFORM,
                 self::ORDERS_MANAGE, self::PICKING_PERFORM, self::SYNC_MANAGE, self::REPORTS_MARGIN,
             ],
             self::ROLE_WAREHOUSE_STAFF => [

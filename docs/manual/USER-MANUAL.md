@@ -302,6 +302,7 @@ Each user has one or more roles. The menu on the left only shows what your roles
 | Start, post or cancel a stocktake; dismiss count tasks | ✓ | ✓ | | | |
 | Edit suppliers; create, send, close and cancel POs | ✓ | ✓ | | ✓ | |
 | Approve POs, mark paid, set budgets, generate suggestions, mark supplier credits received | ✓ | ✓ | | ✓ | |
+| Approve or send a PO below the supplier's pallet minimum, with a reason | ✓ | ✓ | | | |
 | See Reorder suggestions, Budgets, Cash out, Slow movers, Supplier credits | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Receive deliveries | ✓ | ✓ | ✓ | | |
 | Accept an over-receipt | ✓ | ✓ | | (✓)¹ | |
@@ -638,6 +639,14 @@ Each supplier has a code, name, contact, phone, **order email** (POs are emailed
 
 ![Supplier details](img/40b-supplier-form.png)
 
+**Pallet & minimum order** (below the supplier's details, once the supplier is saved) is for suppliers with a minimum order in pallets:
+
+1. **Pallet spec:** the layers per pallet, and each **layer type** with its cartons per layer. **Maximum weight** is for reference only and is never checked.
+2. **Products:** give each product a layer type and the pack that is one carton. To do several at once, tick them, choose the layer type and click **Apply**, then **Save**.
+3. **Minimum order:** enter the pallets and choose the spec. Leave it empty and POs to this supplier aren't checked.
+
+A PO with a product that has no layer type or carton pack can't be confirmed, so it's blocked until that's fixed. The page warns you which products are missing them.
+
 ### 6.2 Create a purchase order
 
 **Purchasing → Purchase orders** lists POs. Filter by **Open**, **All** or a status, and by supplier. The bar above the list shows this week's purchasing budget ([6.2a](#62a-approve-the-po)), and the **Payment due** column shows when each approved PO has to be paid.
@@ -654,6 +663,13 @@ PO numbers look like `PO-20261116-0001`: the date the PO was created, then a num
 6. Click **Create draft**.
 
 ![Draft purchase order](img/42-po-draft-form.png)
+
+**Pallet panel.** If the supplier has a pallet minimum ([6.1](#61-suppliers)), a panel above the lines shows the full layers, cartons and pallets as you type, and exactly what's missing. Only full layers count towards the minimum. Products of the same layer type share layers.
+
+- **Round up layers** tops up part-filled layers. If several products share one, you choose which get the extra cartons.
+- **Fill pallet** suggests whole layers for the space left, lowest stock cover first. Change the numbers, then click **Add to the PO**. With no recent sales, you choose the cartons yourself.
+
+Neither saves anything until you save the PO. A draft can always be saved below the minimum.
 
 You can change a PO only while it's **Suggested** or **Draft**. Once approved, it can't be edited: cancel it and make a new one.
 
@@ -686,6 +702,10 @@ The box turns red and says by how much the PO is over.
 
 ![Approving over budget](img/46-po-approve-over-budget.png)
 
+**Below the supplier's pallet minimum**
+
+A PO below the pallet minimum, or one that can't be confirmed, can't be approved. Edit it, or ask an admin or warehouse manager: they can tick **Approve below the pallet minimum anyway** and type a reason. The reason, who and when are kept on the PO and never printed on the PDF. A PO approved before the minimum was set is checked when it's sent instead.
+
 Approving sets the **Payment due** date: the expected delivery date plus the supplier's payment terms in days ([6.1](#61-suppliers)). With no expected date, it counts from today plus the supplier's lead time. The PO list then marks over-budget approvals with **over budget**.
 
 ### 6.3 Send the PO
@@ -704,7 +724,7 @@ Sending an approved PO marks it as **Sent**. The **Emails** section on the PO sh
 
 **Another way** (phone, supplier portal): click **Mark as sent**.
 
-**PDF** opens the PO as a PDF at any time.
+**PDF** opens the PO as a PDF at any time. For a supplier with a pallet minimum it also prints the total cartons, the full layers of each type and the number of pallets.
 
 ### 6.4 Receive a delivery
 
@@ -1832,6 +1852,7 @@ Every PO needs approving first. Open it and click **Approve** ([6.2a](#62a-appro
 
 **The Approve button is greyed out.**
 The PO is over this week's remaining budget, or the week has no budget. Tick **Approve over budget anyway** and type a reason, or set the week's budget first ([6.7](#67-budgets)).
+Or it's below the supplier's pallet minimum: the pallet panel says what's missing ([6.2a](#62a-approve-the-po)).
 
 **I can't edit an approved PO.**
 Approved POs are locked so the budget check stays true. Cancel it and make a new one, or ask the supplier to adjust the delivery and receive what comes.

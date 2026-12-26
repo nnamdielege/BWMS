@@ -26,6 +26,8 @@ class PurchaseOrder extends Model
             'paid_at' => 'datetime',
             'sent_at' => 'datetime',
             'closed_at' => 'datetime',
+            'pallet_check' => 'array',
+            'pallet_override_at' => 'datetime',
             'subtotal' => 'decimal:2',
             'tax_total' => 'decimal:2',
             'total' => 'decimal:2',
@@ -65,6 +67,11 @@ class PurchaseOrder extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function palletOverrider(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'pallet_override_by');
     }
 
     public function payer(): BelongsTo

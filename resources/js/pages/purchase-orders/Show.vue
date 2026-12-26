@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import BudgetBar from '@/components/BudgetBar.vue';
 import InputError from '@/components/InputError.vue';
+import PalletPanel from '@/components/PalletPanel.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { type PalletCheck } from '@/lib/pallets';
 import { type BreadcrumbItem, type BudgetSummary } from '@/types';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
@@ -55,6 +57,9 @@ const props = defineProps<{
         paid_by: string | null;
         min_order_value: number | null;
         below_minimum: boolean;
+        pallet: PalletCheck | null;
+        pallet_blocked: boolean;
+        pallet_override: { reason: string; by: string | null; at: string | null } | null;
         lines: Line[];
         receipts: {
             id: number;
@@ -84,14 +89,19 @@ const props = defineProps<{
             sent_at: string | null;
         }[];
     };
-    can: { manage: boolean; receive: boolean; edit: boolean; approve: boolean; pay: boolean };
+    can: { manage: boolean; receive: boolean; edit: boolean; approve: boolean; override_minimum: boolean; pay: boolean };
     budget: BudgetSummary;
     gmThreshold: number;
 }>();
 
 // Approval: under budget it's one click; over budget the override and a reason are required.
-const approval = useForm({ override: false, override_reason: '' });
+const approval = useForm({ override: false, override_reason: '', pallet_override: false, pallet_override_reason: '' });
 const approve = () => approval.post(route('purchase-orders.approve', props.po.id), { preserveScroll: true });
+// Below the pallet minimum (or it can't be confirmed): a manager's override and reason, here or when sending
+// a PO that was approved before its supplier had a minimum.
+const palletOverridden = (f: { pallet_override: boolean; pallet_override_reason: string }) =>
+    !props.po.pallet_blocked || (props.can.override_minimum && f.pallet_override && !!f.pallet_override_reason.trim());
+const sending = useForm({ pallet_override: false, pallet_override_reason: '' });
 const markPaid = () => {
     const early = ['approved', 'sent', 'partially_received'].includes(props.po.status)
         ? ' It can still be sent and received; it shows as paid once received.'
@@ -116,8 +126,11 @@ const email = useForm({
     subject: `Purchase order ${props.po.number}`,
     message: '',
 });
-const sendEmail = () => email.post(route('purchase-orders.email', props.po.id), { preserveScroll: true, onSuccess: () => (showEmail.value = false) });
-const markSent = () => router.post(route('purchase-orders.sent', props.po.id), {}, { preserveScroll: true });
+const sendEmail = () =>
+    email
+        .transform((d) => ({ ...d, ...sending.data() }))
+        .post(route('purchase-orders.email', props.po.id), { preserveScroll: true, onSuccess: () => (showEmail.value = false) });
+const markSent = () => sending.post(route('purchase-orders.sent', props.po.id), { preserveScroll: true });
 const cancel = () => {
     const reason = prompt('Reason for cancelling (optional)');
     if (reason !== null) router.post(route('purchase-orders.cancel', props.po.id), { reason }, { preserveScroll: true });
@@ -155,7 +168,9 @@ const emailStatus = (e: { status: string; error: string | null }) =>
                         @click="showEmail = !showEmail"
                         >Email supplier</Button
                     >
-                    <Button v-if="can.manage && po.status === 'approved'" variant="outline" @click="markSent">Mark as sent</Button>
+                    <Button v-if="can.manage && po.status === 'approved'" variant="outline" :disabled="!palletOverridden(sending)" @click="markSent"
+                        >Mark as sent</Button
+                    >
                     <Button v-if="can.receive" as-child><Link :href="route('purchase-orders.receive', po.id)">Receive</Link></Button>
                     <Button v-if="can.pay" @click="markPaid">Mark paid</Button>
                     <Button v-if="can.manage && po.status === 'partially_received'" variant="ghost" @click="closeShort">Close short</Button>
@@ -177,6 +192,28 @@ const emailStatus = (e: { status: string; error: string | null }) =>
             >
                 Below {{ po.supplier.name }}'s minimum order of ${{ po.min_order_value.toFixed(2) }} ex GST.
             </p>
+
+            <PalletPanel v-if="po.pallet" :check="po.pallet" />
+            <InputError :message="errors.pallet" />
+            <div v-if="can.manage && po.status === 'approved' && po.pallet_blocked" class="space-y-2 rounded-lg border border-red-300 p-4 text-sm">
+                <p class="font-semibold text-red-700 dark:text-red-400">
+                    This PO was approved before {{ po.supplier.name }} had a pallet minimum. It can't be sent below it without a manager's override.
+                </p>
+                <template v-if="can.override_minimum">
+                    <label class="flex items-center gap-2 text-sm"
+                        ><input v-model="sending.pallet_override" type="checkbox" /> Send below the pallet minimum anyway</label
+                    >
+                    <textarea
+                        v-if="sending.pallet_override"
+                        v-model="sending.pallet_override_reason"
+                        rows="2"
+                        maxlength="500"
+                        class="w-full max-w-2xl rounded-md border bg-background p-2 text-sm"
+                        placeholder="Reason (required, kept on the PO, not shown to the supplier)"
+                    />
+                    <InputError :message="sending.errors.pallet_override_reason" />
+                </template>
+            </div>
 
             <BudgetBar :budget="budget" />
 
@@ -203,8 +240,34 @@ const emailStatus = (e: { status: string; error: string | null }) =>
                     <InputError :message="approval.errors.override_reason" />
                 </template>
                 <InputError :message="errors.budget" />
+                <template v-if="po.pallet_blocked">
+                    <p class="text-sm font-semibold text-red-700 dark:text-red-400">
+                        {{ po.pallet?.status === 'unconfirmed' ? "The pallet minimum can't be confirmed." : 'This PO is below the pallet minimum.' }}
+                        {{ can.override_minimum ? '' : 'Fix it, or ask a manager to override it.' }}
+                    </p>
+                    <template v-if="can.override_minimum">
+                        <label class="flex items-center gap-2 text-sm"
+                            ><input v-model="approval.pallet_override" type="checkbox" /> Approve below the pallet minimum anyway</label
+                        >
+                        <textarea
+                            v-if="approval.pallet_override"
+                            v-model="approval.pallet_override_reason"
+                            rows="2"
+                            maxlength="500"
+                            class="w-full max-w-2xl rounded-md border bg-background p-2 text-sm"
+                            placeholder="Reason (required, kept on the PO, not shown to the supplier)"
+                        />
+                        <InputError :message="approval.errors.pallet_override_reason" />
+                    </template>
+                </template>
                 <div class="flex items-center gap-3">
-                    <Button type="submit" :disabled="approval.processing || (budget.over && (!approval.override || !approval.override_reason.trim()))"
+                    <Button
+                        type="submit"
+                        :disabled="
+                            approval.processing ||
+                            (budget.over && (!approval.override || !approval.override_reason.trim())) ||
+                            !palletOverridden(approval)
+                        "
                         >Approve</Button
                     >
                     <span class="text-xs text-muted-foreground"
@@ -238,7 +301,8 @@ const emailStatus = (e: { status: string; error: string | null }) =>
                     class="w-full rounded-md border bg-background p-2 text-sm"
                     placeholder="Message (optional)"
                 />
-                <Button type="submit" :disabled="email.processing">Queue email</Button>
+                <InputError :message="errors.pallet" />
+                <Button type="submit" :disabled="email.processing || !palletOverridden(sending)">Queue email</Button>
             </form>
 
             <div class="grid gap-4 text-sm sm:grid-cols-4">
@@ -275,6 +339,12 @@ const emailStatus = (e: { status: string; error: string | null }) =>
                 </div>
                 <div v-if="po.override_reason" class="text-amber-800 dark:text-amber-300 sm:col-span-4">
                     <span class="font-semibold">Approved over budget:</span> {{ po.override_reason }}
+                </div>
+                <div v-if="po.pallet_override" class="text-amber-800 dark:text-amber-300 sm:col-span-4">
+                    <span class="font-semibold">Pallet minimum overridden:</span> {{ po.pallet_override.reason }}
+                    <span class="text-muted-foreground"
+                        >({{ po.pallet_override.by ?? 'unknown' }}{{ po.pallet_override.at ? `, ${fmt(po.pallet_override.at)}` : '' }})</span
+                    >
                 </div>
                 <div v-if="po.close_reason" class="sm:col-span-4">
                     <span class="text-muted-foreground">Closed/cancelled because:</span> {{ po.close_reason }}

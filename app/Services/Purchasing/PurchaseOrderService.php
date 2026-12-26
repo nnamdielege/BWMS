@@ -2,6 +2,7 @@
 
 namespace App\Services\Purchasing;
 
+use App\Authorization\Permissions;
 use App\Enums\PurchaseOrderStatus;
 use App\Models\Location;
 use App\Models\Product;
@@ -9,6 +10,8 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchasingBudget;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\Purchasing\Pallets\PalletCalculator;
+use App\Services\Purchasing\Pallets\PalletMinimumNotMet;
 use App\Services\Stock\Exceptions\InvalidMovement;
 use App\Support\Audit;
 use App\Support\BusinessDate;
@@ -19,11 +22,12 @@ use Illuminate\Support\Facades\DB;
 /**
  * PO lifecycle: suggested/draft -> approved -> sent -> partially_received -> received -> paid,
  * or closed (short) / cancelled. Approval checks the week's purchasing budget; a PO can't be
- * sent until it's approved. Totals are always computed here, never taken from the client (legacy H-11).
+ * sent until it's approved. A supplier's pallet minimum is checked at approval too (at sending, for a
+ * PO approved without one). Totals are always computed here, never taken from the client (legacy H-11).
  */
 class PurchaseOrderService
 {
-    public function __construct(private PurchasingBudgetService $budgets) {}
+    public function __construct(private PurchasingBudgetService $budgets, private PalletCalculator $pallets) {}
 
     /**
      * $status sets the status: a new PO is a draft unless told otherwise, and an existing one keeps
@@ -54,6 +58,8 @@ class PurchaseOrderService
             $site = Location::findOrFail($data['site_id']);
             $this->assert($site->type === Location::TYPE_SITE, 'Deliver-to must be a site.');
 
+            // Back to (or still) a draft: any earlier pallet result or override was for other lines.
+            $po->forceFill(['pallet_check' => null, 'pallet_override_reason' => null, 'pallet_override_by' => null, 'pallet_override_at' => null]);
             $po->fill($data)->save();
 
             $po->lines()->delete();
@@ -101,17 +107,20 @@ class PurchaseOrderService
      * Approve a suggested or draft PO against this week's budget (Brisbane Mon–Sun, ex GST). Over
      * budget, or with no budget set, it needs $override and a reason, which is kept on the PO. Sets
      * the payment due date: expected delivery (else today + lead time) + the supplier's payment terms.
-     * The approver may be whoever raised it.
+     * The approver may be whoever raised it. Below the supplier's pallet minimum it also needs
+     * $palletReason from someone who may override it (null = no override).
      */
-    public function approve(PurchaseOrder $po, User $actor, bool $override = false, ?string $reason = null): PurchaseOrder
+    public function approve(PurchaseOrder $po, User $actor, bool $override = false, ?string $reason = null, ?string $palletReason = null): PurchaseOrder
     {
-        return DB::transaction(function () use ($po, $actor, $override, $reason) {
+        return DB::transaction(function () use ($po, $actor, $override, $reason, $palletReason) {
             $po = PurchaseOrder::with('supplier')->lockForUpdate()->findOrFail($po->id);
             if ($po->status === PurchaseOrderStatus::Approved) {
                 return $po; // double submit
             }
             $this->assert($po->status->canApprove(), "{$po->number} is {$po->status->label()} and can't be approved.");
             $this->assert($po->lines()->exists(), 'Add at least one line before approving.');
+
+            $this->checkPallets($po, $actor, $palletReason);
 
             // Serialises approvals in the same week, so two can't both fit the last of the budget.
             PurchasingBudget::whereDate('week_start', $this->budgets->weekStart())->lockForUpdate()->first();
@@ -140,18 +149,46 @@ class PurchaseOrderService
         });
     }
 
-    public function markSent(PurchaseOrder $po, User $actor): PurchaseOrder
+    /** Approved -> sent. A PO approved before its supplier had a pallet minimum is checked against it here, once. */
+    public function markSent(PurchaseOrder $po, User $actor, ?string $palletReason = null): PurchaseOrder
     {
-        return DB::transaction(function () use ($po, $actor) {
-            $po = PurchaseOrder::lockForUpdate()->findOrFail($po->id);
+        return DB::transaction(function () use ($po, $actor, $palletReason) {
+            $po = PurchaseOrder::with('supplier')->lockForUpdate()->findOrFail($po->id);
             $this->assert(! $po->status->canApprove(), "Approve {$po->number} before sending it.");
             if ($po->status !== PurchaseOrderStatus::Approved) {
                 return $po; // already sent: idempotent
+            }
+            if ($po->pallet_check === null) {
+                $this->checkPallets($po, $actor, $palletReason);
             }
             $po->forceFill(['status' => PurchaseOrderStatus::Sent, 'sent_at' => now(), 'sent_by' => $actor->id])->save();
 
             return $po;
         });
+    }
+
+    /**
+     * Refuse a PO that's below its supplier's pallet minimum, or can't be confirmed, unless $actor may
+     * override that and gave a reason. The result, and any override, is set on the PO for the caller to save.
+     */
+    private function checkPallets(PurchaseOrder $po, User $actor, ?string $reason): void
+    {
+        $check = $this->pallets->forPurchaseOrder($po);
+        if ($check === null) {
+            return;
+        }
+        $po->forceFill(['pallet_check' => $check]);
+        if ($check['status'] === PalletCalculator::MET) {
+            return;
+        }
+        $reason = trim((string) $reason);
+        $mayOverride = $actor->can(Permissions::PURCHASE_ORDERS_OVERRIDE_MINIMUM);
+        if (! $mayOverride || $reason === '') {
+            throw new PalletMinimumNotMet($check, $mayOverride);
+        }
+        $po->forceFill(['pallet_override_reason' => $reason, 'pallet_override_by' => $actor->id, 'pallet_override_at' => now()]);
+        Audit::record('purchase_order_pallet_override', $po, meta: ['reason' => $reason, 'status' => $check['status'],
+            'full_layers' => $check['full_layers'], 'required_layers' => $check['required_layers']]);
     }
 
     /**

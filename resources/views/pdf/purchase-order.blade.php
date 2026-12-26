@@ -75,6 +75,14 @@
     <tr><td></td><td><strong>Total (AUD)</strong></td><td class="num"><strong>${{ number_format((float) $po->total, 2) }}</strong></td></tr>
 </table>
 
+@if ($pallet)
+    <p style="margin-top:4mm">
+        <strong>Pallets: {{ $pallet['pallets'] }}</strong> · Total cartons: {{ $pallet['total_cartons'] }}
+        @foreach ($pallet['types'] as $type)
+            @if ($type['cartons'] > 0)<br>{{ $type['name'] }}: {{ $type['cartons'] }} {{ $type['cartons'] === 1 ? 'carton' : 'cartons' }}, {{ $type['full_layers'] }} full {{ $type['full_layers'] === 1 ? 'layer' : 'layers' }}@endif
+        @endforeach
+    </p>
+@endif
 @if ($po->notes)
     <p style="margin-top:5mm"><strong>Notes</strong><br>{!! nl2br(e($po->notes)) !!}</p>
 @endif

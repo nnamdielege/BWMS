@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import InputError from '@/components/InputError.vue';
+import SupplierPallets, { type SupplierPalletProps } from '@/components/SupplierPallets.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -30,6 +31,7 @@ interface Supplier {
 
 const props = defineProps<{
     supplier: Supplier | null;
+    pallets?: SupplierPalletProps;
     recentOrders?: { id: number; number: string; status: string; order_date: string; total: string }[];
 }>();
 
@@ -156,5 +158,6 @@ const submit = () => (s ? form.put(route('suppliers.update', s.id), { preserveSc
                 </ul>
             </section>
         </form>
+        <SupplierPallets v-if="supplier && pallets" :supplier-id="supplier.id" :pallets="pallets" :read-only="readOnly" />
     </AppLayout>
 </template>
